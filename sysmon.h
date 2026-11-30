@@ -26,8 +26,9 @@
 
 struct NetIface {
     char name[16];             /* e.g. "eth0" (the kernel's limit is 15 chars + '\0') */
-    unsigned long prev_rx;     /* byte counters from the previous sample */
-    unsigned long prev_tx;
+    double prev_rx;            /* byte counters from the previous sample (double: unsigned long is
+                                  only 32 bits on a 32-bit system and would stop at 4 GB) */
+    double prev_tx;
     int link;                  /* 1 = link up, 0 = down, -1 = unknown (loopback, some virtual devices) */
     float rx_rate;             /* download, bytes per second */
     float tx_rate;             /* upload, bytes per second */

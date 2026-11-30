@@ -350,9 +350,16 @@ static int panel_cpu(const struct SystemStatus *st, int row, int col, int w) {
     return h;
 }
 
+/* Memory size for the Memory panel: MB below 1 GB (0.41 GB reads badly), GB otherwise */
+static void fmt_mem(char *out, float gb) {
+    if (gb < 1.0f) sprintf(out, "%.0f MB", gb * 1024.0f);
+    else sprintf(out, "%.2f GB", gb);
+}
+
 static int panel_mem(const struct SystemStatus *st, int row, int col, int w) {
     int iw, bw;
     float used_pct, swap_pct;
+    char m_total[16], m_avail[16], m_free[16];
 
     iw = w - 4;
     bw = iw - 5 - 1 - 6;                 /* "Used " + bar + " 100.0%" */
@@ -368,9 +375,12 @@ static int panel_mem(const struct SystemStatus *st, int row, int col, int w) {
     put(row + 1, col + 2, C_LABEL "Used " C_RESET);
     bar(row + 1, col + 7, bw, used_pct);
     put(row + 1, col + 7 + bw + 1, "%s%5.1f%%" C_RESET, pct_col(used_pct), used_pct);
-    put(row + 2, col + 2, C_LABEL "Total " C_VALUE "%.2f GB" C_LABEL "   Avail " C_VALUE "%.2f GB" C_RESET,
-        st->ram_total_gb, st->ram_avail_gb);
-    put(row + 3, col + 2, C_LABEL "Free  " C_VALUE "%.2f GB" C_RESET, st->ram_free_gb);
+    fmt_mem(m_total, st->ram_total_gb);
+    fmt_mem(m_avail, st->ram_avail_gb);
+    fmt_mem(m_free, st->ram_free_gb);
+    put(row + 2, col + 2, C_LABEL "Total " C_VALUE "%s" C_LABEL "   Avail " C_VALUE "%s" C_RESET,
+        m_total, m_avail);
+    put(row + 3, col + 2, C_LABEL "Free  " C_VALUE "%s" C_RESET, m_free);
 
     /* Swap (this includes zram when it is used as swap) */
     if (st->swap_total_gb > 0.0f) {
@@ -725,8 +735,8 @@ static void draw_detail(const struct SystemStatus *st, const struct UiState *ui,
     if (p->io_ok) {
         format_rate(a, p->io_read_rate);
         format_rate(b, p->io_write_rate);
-        format_kb_short(f, p->io_read / 1024UL);
-        format_kb_short(g, p->io_write / 1024UL);
+        format_kb_short(f, (unsigned long)(p->io_read / 1024.0));
+        format_kb_short(g, (unsigned long)(p->io_write / 1024.0));
         sprintf(line, "read %s   write %s   (total %s read, %s written)", a, b, f, g);
     } else {
         sprintf(line, "(not permitted)");

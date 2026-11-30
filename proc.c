@@ -182,8 +182,8 @@ static void read_proc_io(int pid, struct ProcInfo *p) {
     if (f == NULL) return;
     found = 0;
     while (fgets(line, sizeof(line), f) != NULL) {
-        if (strncmp(line, "read_bytes:", 11) == 0 && sscanf(line + 11, "%lu", &p->io_read) == 1) found |= 1;
-        else if (strncmp(line, "write_bytes:", 12) == 0 && sscanf(line + 12, "%lu", &p->io_write) == 1) found |= 2;
+        if (strncmp(line, "read_bytes:", 11) == 0 && sscanf(line + 11, "%lf", &p->io_read) == 1) found |= 1;
+        else if (strncmp(line, "write_bytes:", 12) == 0 && sscanf(line + 12, "%lf", &p->io_write) == 1) found |= 2;
     }
     fclose(f);
     p->io_ok = (found == 3);

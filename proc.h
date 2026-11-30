@@ -18,7 +18,9 @@
 #ifndef PROC_H
 #define PROC_H
 
-#define MAX_PROCS 4096   /* processes beyond this many are ignored */
+#ifndef MAX_PROCS
+#define MAX_PROCS 4096   /* processes beyond this many are ignored (override: make CFLAGS=-DMAX_PROCS=1024) */
+#endif
 
 /* Sort columns */
 #define SORT_CPU  0
@@ -43,8 +45,9 @@ struct ProcInfo {
     unsigned long rss_kb;      /* resident memory in KB */
     float cpu_pct;             /* percent of ONE core, so a busy multi-threaded process can pass 100 */
     float mem_pct;
-    unsigned long io_read, io_write;           /* bytes read from / written to storage so far */
-    unsigned long prev_io_read, prev_io_write; /* the same, at the previous sample */
+    double io_read, io_write;           /* bytes read from / written to storage so far (double: these
+                                           pass 4 GB, which a 32-bit unsigned long cannot hold) */
+    double prev_io_read, prev_io_write; /* the same, at the previous sample */
     float io_read_rate, io_write_rate;         /* bytes per second */
     float io_rate;                             /* read + write */
     int io_ok;                 /* 1 if /proc/<pid>/io could be read (other users' processes need root) */

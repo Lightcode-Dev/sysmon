@@ -84,6 +84,15 @@ static const char *find_cpu_temp_path(void) {
 
 /* Turn the 8 raw /proc/stat counters into "idle" and "total" tick counts.
    Order of t[]: user nice system idle iowait irq softirq steal */
+/* Bytes moved between two readings of a network counter. A 32-bit kernel keeps these counters in
+   32 bits, so they wrap back to 0 after 4 GB: if the old value fits in 32 bits and the new one is
+   smaller, assume one wrap. Anything else that went down means the interface was reset: use 0. */
+static double counter_delta(double now, double before) {
+    if (now >= before) return now - before;
+    if (before < 4294967296.0) return now + 4294967296.0 - before;
+    return 0.0;
+}
+
 static void times_to_totals(const unsigned long t[8], unsigned long *idle_all,
                             unsigned long *total) {
     *idle_all = t[3] + t[4];                                  /* idle + iowait */
@@ -488,6 +497,7 @@ void get_system_status(struct SystemStatus *status) {
     FILE *temp_file, *uptime_file, *mem_file, *load_file, *stat_file, *net_file;
     const char *temp_path;
     int millidegrees, mem_total_kb = 0, mem_free_kb = 0, mem_avail_kb = 0;
+    int mem_buffers_kb = 0, mem_cached_kb = 0, have_avail = 0;
     int swap_total_kb = 0, swap_free_kb = 0, linkstate;
     float raw_uptime;
     char buffer[256];
@@ -497,7 +507,7 @@ void get_system_status(struct SystemStatus *status) {
     int cores, cpu_id;
     char line[512], name[16];
     char *p, *colon;
-    unsigned long rx, tx;
+    double rx, tx;
     int len, i, j;
 
         measure_interval(status);
@@ -572,7 +582,13 @@ void get_system_status(struct SystemStatus *status) {
                 sscanf(buffer, "MemFree: %d kB", &mem_free_kb);
             }
             if (strncmp(buffer, "MemAvailable:", 13) == 0) {
-                sscanf(buffer, "MemAvailable: %d kB", &mem_avail_kb);
+                if (sscanf(buffer, "MemAvailable: %d kB", &mem_avail_kb) == 1) have_avail = 1;
+            }
+            if (strncmp(buffer, "Buffers:", 8) == 0) {
+                sscanf(buffer, "Buffers: %d kB", &mem_buffers_kb);
+            }
+            if (strncmp(buffer, "Cached:", 7) == 0) {
+                sscanf(buffer, "Cached: %d kB", &mem_cached_kb);
             }
             if (strncmp(buffer, "SwapTotal:", 10) == 0) {
                 sscanf(buffer, "SwapTotal: %d kB", &swap_total_kb);
@@ -581,6 +597,8 @@ void get_system_status(struct SystemStatus *status) {
                 sscanf(buffer, "SwapFree: %d kB", &swap_free_kb);
             }
         }
+        /* Kernels older than 3.14 have no MemAvailable line: estimate it */
+        if (!have_avail) mem_avail_kb = mem_free_kb + mem_buffers_kb + mem_cached_kb;
         status->ram_total_gb = mem_total_kb / (1024.0 * 1024.0);
         status->ram_free_gb = mem_free_kb / (1024.0 * 1024.0);
         status->ram_avail_gb = mem_avail_kb / (1024.0 * 1024.0);
@@ -627,7 +645,7 @@ void get_system_status(struct SystemStatus *status) {
 
                 /* Parse after the colon (it can touch the first number).
                    %*s skips one field: take rx bytes, skip 7, take tx bytes. */
-                if (sscanf(colon + 1, "%lu %*s %*s %*s %*s %*s %*s %*s %lu",
+                if (sscanf(colon + 1, "%lf %*s %*s %*s %*s %*s %*s %*s %lf",
                            &rx, &tx) != 2) continue;
 
                 /* Look this interface up by name */
@@ -642,11 +660,8 @@ void get_system_status(struct SystemStatus *status) {
                     status->ifaces[i].tx_rate = 0.0f;
                     status->num_ifaces++;
                 } else {
-                    /* A counter that went down means the interface was reset: use 0 */
-                    status->ifaces[i].rx_rate = (rx >= status->ifaces[i].prev_rx)
-                        ? (float)(rx - status->ifaces[i].prev_rx) / status->dt : 0.0f;
-                    status->ifaces[i].tx_rate = (tx >= status->ifaces[i].prev_tx)
-                        ? (float)(tx - status->ifaces[i].prev_tx) / status->dt : 0.0f;
+                    status->ifaces[i].rx_rate = (float)counter_delta(rx, status->ifaces[i].prev_rx) / status->dt;
+                    status->ifaces[i].tx_rate = (float)counter_delta(tx, status->ifaces[i].prev_tx) / status->dt;
                 }
                 status->ifaces[i].prev_rx = rx;
                 status->ifaces[i].prev_tx = tx;

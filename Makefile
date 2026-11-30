@@ -6,8 +6,17 @@ OBJS = main.o sysmon.o proc.o config.o ui.o
 
 .PHONY: clean install uninstall
 
+# glibc older than 2.17 keeps clock_gettime in librt; newer glibc does not need -lrt.
+# Try linking without it first and only add -lrt if that fails.
+HASH := \#
+RTTEST = printf '%s\n' '$(HASH)include <time.h>' 'int main(void) { struct timespec t; return clock_gettime(CLOCK_MONOTONIC, &t); }'
+NEEDS_RT := $(shell $(RTTEST) | $(CC) $(CFLAGS) $(LDFLAGS) -x c - -o /dev/null >/dev/null 2>&1 && echo no || echo yes)
+ifeq ($(NEEDS_RT),yes)
+LIBS = -lrt
+endif
+
 sysmon: $(OBJS)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJS) -o sysmon
+	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJS) $(LIBS) -o sysmon
 
 %.o: %.c
 	$(CC) $(CFLAGS) $(WARN) -c $<
