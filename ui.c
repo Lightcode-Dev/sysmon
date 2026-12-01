@@ -1307,15 +1307,31 @@ void draw_dashboard(const struct SystemStatus *st, struct UiState *ui,
     list = pl->buf[pl->cur];
     for (i = 0; i < pl->count; i++) threads += list[i].threads;
 
-    put(1, 1, C_TITLE "sysmon" C_RESET);
-    if (ui->paused) {
-        put(1, 9, C_WARN "PAUSED" C_LABEL "  press z to resume" C_RESET);
-    } else if (g_cols >= 80) {
-        put(1, 9, C_LABEL "arch linux live dashboard" C_RESET);
-    }
     len = sprintf(right, "up %s   procs %d   threads %d", up, pl->count, threads);
     loadlen = sprintf(loadtxt, "   load %.2f %.2f %.2f", st->load[0], st->load[1], st->load[2]);
-    left_w = (ui->paused || g_cols >= 80) ? 34 : 7;       /* room taken by the title on the left */
+
+    /* Title on the left. When paused, the hint is dropped if it would run into the counts on the
+       right, and on a very narrow terminal PAUSED takes the place of the title. */
+    if (ui->paused && g_cols < len + 16) {
+        put(1, 1, C_WARN "PAUSED" C_RESET);
+        left_w = 7;
+    } else {
+        put(1, 1, C_TITLE "sysmon" C_RESET);
+        if (ui->paused) {
+            if (g_cols >= len + 34) {
+                put(1, 9, C_WARN "PAUSED" C_LABEL "  press z to resume" C_RESET);
+                left_w = 34;
+            } else {
+                put(1, 9, C_WARN "PAUSED" C_RESET);
+                left_w = 16;
+            }
+        } else if (g_cols >= 80) {
+            put(1, 9, C_LABEL "live dashboard" C_RESET);
+            left_w = 24;                                  /* room taken by the title on the left */
+        } else {
+            left_w = 7;
+        }
+    }
     if (g_cols < len + loadlen + left_w) loadlen = 0;     /* the load averages only show if they fit */
     put(1, g_cols - len - loadlen + 1, C_LABEL "up " C_VALUE "%s" C_LABEL "   procs " C_VALUE "%d"
         C_LABEL "   threads " C_VALUE "%d" C_RESET, up, pl->count, threads);
