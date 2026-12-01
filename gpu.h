@@ -1,0 +1,53 @@
+/*
+ * sysmon - live terminal system monitor
+ * Copyright (C) 2026 Nathan Burke
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/\>.
+ */
+#ifndef GPU_H
+#define GPU_H
+
+#define MAX_GPUS 4             /* upper limit of GPUs we show */
+
+/* One NVIDIA GPU. Any value the driver would not give us is -1 (or 0 for clocks),
+   and the screen shows "n/a" for it. */
+struct GpuInfo {
+    char name[48];             /* e.g. "NVIDIA GeForce GTX 1660 Ti" */
+    int util_pct;              /* how busy the GPU is, 0-100 */
+    int mem_ctrl_pct;          /* how busy the memory controller is, 0-100 */
+    float mem_total_gb;        /* video memory (0 if unknown) */
+    float mem_used_gb;
+    int temp;                  /* degrees C */
+    int power_w;               /* power draw in watts */
+    int power_limit_w;         /* enforced power limit in watts */
+    int fan_pct;               /* fan speed, 0-100 */
+    int clock_mhz;             /* graphics clock, 0 if unknown */
+    int mem_clock_mhz;         /* memory clock, 0 if unknown */
+};
+
+struct GpuStatus {
+    int available;             /* 1 if NVML loaded and at least one GPU was found */
+    int count;
+    struct GpuInfo dev[MAX_GPUS];
+};
+
+/* Read every GPU. The first call loads NVIDIA's management library (libnvidia-ml, part of
+   the NVIDIA driver) at run time with dlopen, so sysmon needs nothing extra to build or
+   to run on machines without an NVIDIA card: there, available just stays 0. */
+void gpu_update(struct GpuStatus *status);
+
+/* Release the library. Safe to call even if it never loaded. */
+void gpu_shutdown(void);
+
+#endif

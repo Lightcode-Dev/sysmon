@@ -457,6 +457,203 @@ static int panel_disks(const struct SystemStatus *st, int row, int col, int w) {
     return h;
 }
 
+/* GPUs run hotter than CPUs, so their colour thresholds are higher */
+static const char *gpu_temp_col(int c) {
+    if (c < 70) return C_GOOD;
+    if (c < 85) return C_WARN;
+    return C_BAD;
+}
+
+/* One box per NVIDIA GPU: load and video-memory bars, then memory, fan, power and clocks.
+   Values the driver would not give us are left out (n/a on the bars). Always 6 rows high. */
+static int panel_gpu(const struct SystemStatus *st, int index, int row, int col, int w) {
+    const struct GpuInfo *g = &st->gpu.dev[index];
+    int iw, bw, maxn, off;
+    char title[96], prefix[24], right[16], used[16], total[16], line[64];
+    const char *name;
+    float mem_pct;
+
+    iw = w - 4;
+    bw = iw - 5 - 1 - 6;                 /* "Util " + bar + " 100.0%" */
+    if (bw < 3) bw = 3;
+
+    /* Title "GPU  GeForce GTX 1660 Ti" (or "GPU 1  ..." with several cards), cut to fit; the
+       temperature sits on the right edge of the title line. */
+    name = g->name;
+    if (strncmp(name, "NVIDIA ", 7) == 0) name += 7;    /* every card here is NVIDIA's anyway */
+    if (st->gpu.count > 1) sprintf(prefix, "GPU %d  ", index);
+    else strcpy(prefix, "GPU  ");
+    if (g->temp >= 0) sprintf(right, "%dC", g->temp);
+    maxn = w - 7 - (g->temp >= 0 ? (int)strlen(right) : -2) - (int)strlen(prefix);
+    if (maxn < 0) maxn = 0;
+    sprintf(title, "%s%.*s", prefix, maxn, name);
+    box(row, col, w, 6, title, g->temp >= 0 ? right : NULL, g->temp >= 0 ? gpu_temp_col(g->temp) : NULL);
+
+    /* Load bar */
+    if (g->util_pct >= 0) {
+        put(row + 1, col + 2, C_LABEL "Util " C_RESET);
+        bar(row + 1, col + 7, bw, (float)g->util_pct);
+        put(row + 1, col + 7 + bw + 1, "%s%5.1f%%" C_RESET, pct_col((float)g->util_pct), (float)g->util_pct);
+    } else {
+        put(row + 1, col + 2, C_LABEL "Util  n/a" C_RESET);
+    }
+
+    /* Video memory bar and sizes */
+    if (g->mem_total_gb > 0.0f) {
+        mem_pct = g->mem_used_gb / g->mem_total_gb * 100.0f;
+        put(row + 2, col + 2, C_LABEL "VRAM " C_RESET);
+        bar(row + 2, col + 7, bw, mem_pct);
+        put(row + 2, col + 7 + bw + 1, "%s%5.1f%%" C_RESET, pct_col(mem_pct), mem_pct);
+        fmt_mem(used, g->mem_used_gb);
+        fmt_mem(total, g->mem_total_gb);
+        put(row + 3, col + 2, C_LABEL "Mem  " C_VALUE "%s" C_LABEL " / " C_VALUE "%s" C_RESET, used, total);
+        off = 2 + 5 + (int)strlen(used) + 3 + (int)strlen(total);
+    } else {
+        put(row + 2, col + 2, C_LABEL "VRAM  n/a" C_RESET);
+        off = 2;
+    }
+    if (g->fan_pct >= 0 && off + 11 <= iw + 2) {
+        put(row + 3, col + off + 3, C_LABEL "Fan " C_VALUE "%d%%" C_RESET, g->fan_pct);
+    }
+
+    /* Power and clocks on the last line; whatever the driver left out is skipped. The plain text
+       is built first only to measure it, so the next item knows where to start. */
+    off = 2;
+    if (g->power_w >= 0) {
+        if (g->power_limit_w > 0) {
+            sprintf(line, "Power %d / %d W", g->power_w, g->power_limit_w);
+            put(row + 4, col + off, C_LABEL "Power " C_VALUE "%d" C_LABEL " / " C_VALUE "%d W" C_RESET,
+                g->power_w, g->power_limit_w);
+        } else {
+            sprintf(line, "Power %d W", g->power_w);
+            put(row + 4, col + off, C_LABEL "Power " C_VALUE "%d W" C_RESET, g->power_w);
+        }
+        off += (int)strlen(line) + 3;
+    }
+    if (g->clock_mhz > 0) {
+        if (g->mem_clock_mhz > 0) sprintf(line, "%d / %d MHz", g->clock_mhz, g->mem_clock_mhz);
+        else sprintf(line, "%d MHz", g->clock_mhz);
+        if (off + (int)strlen(line) <= iw + 2) put(row + 4, col + off, C_VALUE "%s" C_RESET, line);
+    }
+    return 6;
+}
+
+/* Does a GPU box still leave the process table enough rows if the panels end at row_a / row_b? */
+static int gpu_room(int row_a, int row_b) {
+    int r = (row_a > row_b) ? row_a : row_b;
+    return g_limit - r + 1 >= 8;
+}
+
+#define HIST_LABEL_W 21        /* columns left of each graph for its name and numbers */
+
+/* The eight block characters, from one eighth of a cell up to a full cell */
+static const char *const BLOCKS[9] = {
+    " ", "\xe2\x96\x81", "\xe2\x96\x82", "\xe2\x96\x83", "\xe2\x96\x84",
+    "\xe2\x96\x85", "\xe2\x96\x86", "\xe2\x96\x87", "\xe2\x96\x88"
+};
+
+/* Draw one graph, gw columns wide and gh rows tall, with the newest sample at the right edge.
+   Each row can show eight heights (the block characters), so the graph has 8 * gh levels.
+   A value of "scale" fills the whole height. fixed is NULL for the green-to-red fade used by
+   bars (percent graphs: low is green, high is red), or a colour code for a single colour. */
+static void hist_graph(const struct History *h, int s, int row, int col, int gw, int gh,
+                       float scale, const char *fixed) {
+    int rr, x, age, lvl, cell, idx, g, last;
+    float v;
+
+    for (rr = 0; rr < gh; rr++) {
+        if (!goto_rc(row + rr, col)) continue;
+        last = -2;                                   /* -2: no colour chosen yet on this row */
+        for (x = 0; x < gw; x++) {
+            age = gw - 1 - x;                        /* the right-most column is the newest */
+            cell = 0;
+            if (age < h->count) {
+                v = history_get(h, s, age) / scale;
+                if (v < 0.0f) v = 0.0f;
+                if (v > 1.0f) v = 1.0f;
+                lvl = (int)(v * (float)(gh * 8) + 0.5f);
+                if (v > 0.0f && lvl == 0) lvl = 1;   /* anything above zero shows at least a sliver */
+                cell = lvl - (gh - 1 - rr) * 8;      /* how much of this row's cell is filled */
+                if (cell > 8) cell = 8;
+                if (cell < 0) cell = 0;
+            }
+            if (cell == 0) {
+                pr(" ");
+                continue;
+            }
+            if (fixed != NULL) {
+                if (last != -3) {
+                    pr("%s", fixed);
+                    last = -3;
+                }
+            } else {
+                idx = ((gh - 1 - rr) * 8 + cell - 1) * NUM_GRAD / (gh * 8);
+                if (idx >= NUM_GRAD) idx = NUM_GRAD - 1;
+                g = g_grad[idx];
+                if (g != last) {
+                    if (g >= 0) pr("\033[22;38;5;%dm", g);
+                    else pr("\033[22;39m");
+                    last = g;
+                }
+            }
+            pr("%s", BLOCKS[cell]);
+        }
+        pr(C_RESET);
+    }
+}
+
+/* The History view: one graph per value, as tall as the terminal allows (up to 4 rows each). */
+static void panel_history(const struct History *h, int row, int col, int w, int avail) {
+    static const char *const names[HS_COUNT] = {"CPU", "Memory", "Download", "Upload", "GPU", "VRAM"};
+    int inner, nser, gh, gw, shown, sec, i, k, ry, is_net;
+    float cur, mx, sum, v, scale;
+    char cur_s[24], max_s[24], avg_s[24], right[24];
+
+    inner = avail - 2;                               /* minus the box's top and bottom border */
+    if (inner < 1) return;
+    nser = h->gpu_seen ? HS_COUNT : HS_GPU;          /* the two GPU graphs only show with a GPU */
+    if (nser > inner) nser = inner;                  /* a very short terminal drops the last graphs */
+    gh = inner / nser;
+    if (gh > 4) gh = 4;
+    gw = w - 4 - HIST_LABEL_W - 1;
+    if (gw < 8) gw = 8;
+    shown = (h->count < gw) ? h->count : gw;
+
+    sec = shown * SAMPLE_INTERVAL_SEC;
+    if (sec >= 60) sprintf(right, "last %dm %02ds", sec / 60, sec % 60);
+    else sprintf(right, "last %ds", sec);
+    box(row, col, w, 2 + nser * gh, "History", right, C_VALUE);
+
+    for (i = 0; i < nser; i++) {                     /* series number i is the i-th HS_* value */
+        mx = 0.0f;
+        sum = 0.0f;
+        for (k = 0; k < shown; k++) {
+            v = history_get(h, i, k);
+            if (v > mx) mx = v;
+            sum += v;
+        }
+        cur = history_get(h, i, 0);
+        is_net = (i == HS_NET_DOWN || i == HS_NET_UP);
+        if (is_net) {
+            scale = (mx < 1024.0f) ? 1024.0f : mx;   /* the scale follows the busiest moment shown */
+            format_rate(cur_s, cur);
+            format_rate(max_s, mx);
+            format_rate(avg_s, shown > 0 ? sum / (float)shown : 0.0f);
+        } else {
+            scale = 100.0f;
+            sprintf(cur_s, "%.1f%%", cur);
+            sprintf(max_s, "%.1f%%", mx);
+            sprintf(avg_s, "%.1f%%", shown > 0 ? sum / (float)shown : 0.0f);
+        }
+        ry = row + 1 + i * gh;
+        put(ry, col + 2, C_LABEL "%-9s" C_VALUE "%s" C_RESET, names[i], cur_s);
+        if (gh >= 2) put(ry + 1, col + 2, C_LABEL "max      " C_VALUE "%s" C_RESET, max_s);
+        if (gh >= 3) put(ry + 2, col + 2, C_LABEL "avg      " C_VALUE "%s" C_RESET, avg_s);
+        hist_graph(h, i, ry, col + 2 + HIST_LABEL_W + 1, gw, gh, scale,
+                   is_net ? (i == HS_NET_DOWN ? C_DOWN : C_UP) : NULL);
+    }
+}
+
 /* ---------- Process table ---------- */
 
 static const char *sort_names[] = { "CPU%", "MEM%", "PID", "USER", "COMMAND", "IO" };
@@ -881,6 +1078,28 @@ int ui_handle_key(struct UiState *ui, struct ProcList *pl, int key) {
         return flags;
     }
 
+    /* --- the History view: only a few keys do anything there --- */
+    if (ui->history) {
+        switch (key) {
+        case 'q':
+            return UI_QUIT;
+        case 'h': case UIKEY_ESC:
+            ui->history = 0;
+            break;
+        case 'z':
+            ui->paused = !ui->paused;
+            break;
+        case 'T':
+            ui->theme_idx = (ui->theme_idx + 1) % NUM_THEMES;
+            apply_theme(ui->theme_idx);
+            snprintf(ui->msg, sizeof(ui->msg), "Theme: %s", themes[ui->theme_idx].name);
+            break;
+        default:
+            break;
+        }
+        return flags;
+    }
+
     /* --- normal mode --- */
     cur = ui->tracking ? proc_find_in_view(pl, ui->sel_pid) : 0;
     if (cur < 0) cur = ui->sel_idx;
@@ -919,6 +1138,9 @@ int ui_handle_key(struct UiState *ui, struct ProcList *pl, int key) {
         ui->theme_idx = (ui->theme_idx + 1) % NUM_THEMES;
         apply_theme(ui->theme_idx);
         snprintf(ui->msg, sizeof(ui->msg), "Theme: %s", themes[ui->theme_idx].name);
+        break;
+    case 'h':
+        ui->history = 1;
         break;
     case ' ':
         if (!ui->tree) {
@@ -981,6 +1203,7 @@ int ui_handle_mouse(struct UiState *ui, struct ProcList *pl, int button, int x, 
         return flags;
     }
     if (ui->mode != UI_MODE_NORMAL) return 0;      /* typing a filter or choosing a signal: ignore */
+    if (ui->history) return 0;                     /* the History view has nothing to click */
 
     ui->msg[0] = '\0';
     cur = ui->tracking ? proc_find_in_view(pl, ui->sel_pid) : 0;
@@ -1028,15 +1251,19 @@ static void draw_footer(const struct UiState *ui) {
         put(g_rows, 1, C_LABEL "Esc close   x send a signal" C_RESET);
     } else if (ui->msg[0] != '\0') {
         put(g_rows, 1, C_WARN "%.*s" C_RESET, g_cols - 1, ui->msg);
+    } else if (ui->history) {
+        put(g_rows, 1, C_LABEL "%.*s" C_RESET, g_cols - 1,
+            "h or Esc back to the dashboard  q quit  z pause  T theme");
     } else {
         put(g_rows, 1, C_LABEL "%.*s" C_RESET, g_cols - 1,
-            "q quit  j/k move  Enter details  c m p u n o sort  r reverse  t tree  Space fold  / filter  x kill  z pause  T theme");
+            "q quit  j/k move  Enter details  c m p u n o sort  r reverse  t tree  Space fold  / filter  x kill  z pause  T theme  h history");
     }
 }
 
 void draw_dashboard(const struct SystemStatus *st, struct UiState *ui,
                     const struct ProcList *pl) {
     int row, row_l, row_r, lw, rw, len, i, threads, loadlen, left_w;
+    int gi;
     int days, hours, minutes, seconds;
     char up[32], right[80], loadtxt[40];
     const struct ProcInfo *list;
@@ -1084,6 +1311,16 @@ void draw_dashboard(const struct SystemStatus *st, struct UiState *ui,
             st->load[0], st->load[1], st->load[2]);
     }
 
+    /* The History view takes the whole screen below the header */
+    if (ui->history) {
+        ui->tbl_rows = 0;
+        panel_history(&ui->hist, 2, 1, g_cols, g_limit - 2 + 1);
+        draw_footer(ui);
+        pr(C_RESET "\033[?2026l");
+        fflush(stdout);
+        return;
+    }
+
     /* Layout: two columns on a wide terminal, one stacked column otherwise.
        Whatever room is left underneath goes to the process table. */
     if (g_cols >= 84) {
@@ -1095,6 +1332,16 @@ void draw_dashboard(const struct SystemStatus *st, struct UiState *ui,
         row_l += panel_mem(st, row_l, 1, lw);
         row_r += panel_net(st, row_r, lw + 1, rw);
         row_r += panel_disks(st, row_r, lw + 1, rw);
+        /* Each GPU goes under whichever column is shorter, if the process table keeps enough room */
+        for (gi = 0; st->gpu.available && gi < st->gpu.count; gi++) {
+            if (row_l <= row_r) {
+                if (!gpu_room(row_l + 6, row_r)) break;
+                row_l += panel_gpu(st, gi, row_l, 1, lw);
+            } else {
+                if (!gpu_room(row_l, row_r + 6)) break;
+                row_r += panel_gpu(st, gi, row_r, lw + 1, rw);
+            }
+        }
         row = (row_l > row_r) ? row_l : row_r;
     } else {
         row = 2;
@@ -1102,6 +1349,10 @@ void draw_dashboard(const struct SystemStatus *st, struct UiState *ui,
         row += panel_mem(st, row, 1, g_cols);
         row += panel_net(st, row, 1, g_cols);
         row += panel_disks(st, row, 1, g_cols);
+        for (gi = 0; st->gpu.available && gi < st->gpu.count; gi++) {
+            if (!gpu_room(row + 6, row + 6)) break;
+            row += panel_gpu(st, gi, row, 1, g_cols);
+        }
     }
     ui->tbl_rows = 0;                    /* panel_procs sets this again if the table is drawn */
     if (g_limit - row + 1 >= 5) {        /* need a border, a header and a couple of rows */

@@ -27,6 +27,7 @@ struct Config {
     int sort_desc;       /* 1 = biggest first */
     char hide_ifaces[128];   /* comma-separated interface patterns to hide, e.g. "veth*, docker0" */
     int hide_down;           /* 1 = also hide interfaces whose link is down */
+    int gpu;                 /* 1 = show the NVIDIA GPU panel when a GPU and driver are found */
     char warning[96];    /* first problem found in the file, or "" */
 };
 

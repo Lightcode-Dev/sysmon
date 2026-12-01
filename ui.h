@@ -20,6 +20,7 @@
 
 #include "sysmon.h"
 #include "proc.h"
+#include "history.h"
 
 /* Key codes. Plain keys use their ASCII value; special keys use these. */
 #define UIKEY_ESC       27
@@ -65,6 +66,8 @@ struct UiState {
     int anchor_ok;         /* anchor_row is valid */
     int anchor_row;        /* screen row of the picked process last frame; kept fixed while the list re-sorts */
     int paused;            /* 1 = stop collecting new samples */
+    int history;           /* 1 = show the History graphs instead of the dashboard (key h) */
+    struct History hist;   /* the last HIST_LEN samples that the graphs draw */
     int scroll;            /* first visible row of the process table */
     int page_rows;         /* rows the table showed last frame (for Page Up/Down) */
     int kill_pid;

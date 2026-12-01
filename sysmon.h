@@ -18,6 +18,8 @@
 #ifndef SYSMON_H
 #define SYSMON_H
 
+#include "gpu.h"
+
 #define MAX_CORES 64           /* upper limit of logical CPUs we track */
 #define MAX_IFACES 8           /* upper limit of network interfaces we track */
 #define MAX_DISKS 8            /* upper limit of mounted filesystems we show */
@@ -89,6 +91,7 @@ struct SystemStatus {
     float swap_used_gb;
     float load[3];             /* load averages over 1, 5 and 15 minutes */
     int total_processes;
+    struct GpuStatus gpu;      /* NVIDIA GPUs, filled in by gpu_update() (not by get_system_status) */
     char status_message[100];
 };
 

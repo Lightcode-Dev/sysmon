@@ -9,6 +9,7 @@ url='https://github.com/Lightcode-Dev/sysmon'
 license=('GPL-3.0-or-later')
 depends=('glibc')
 makedepends=('gcc' 'make')
+optdepends=('nvidia-utils: GPU panel for NVIDIA cards')
 conflicts=('sysmon' 'sysmon-git')
 source=("$_repo-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('5fb15ccad0bc2ab65daf7a73be642a645bedab9067239d32a16c8dd02a3d139d')

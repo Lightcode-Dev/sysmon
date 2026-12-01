@@ -63,7 +63,17 @@ to a two-column layout that leaves more room).
 | `x`                    | send a signal: `t` = SIGTERM, `k` = SIGKILL, other key cancels |
 | `z`                    | pause or resume updates (look around without the list moving) |
 | `T`                    | cycle the color theme                               |
+| `h`                    | show or hide the History graphs (`h` or Esc goes back) |
 | `q`                    | quit (closes the popup first if it is open)         |
+
+History (`h`): the last 10 minutes of CPU usage, memory in use, download and upload speed, and
+(with an NVIDIA GPU) GPU load and video memory, one graph per value, newest on the right. It takes
+the whole screen, so the process table is hidden until you press `h` or Esc again; `z`, `T` and `q`
+still work there. Percent graphs fade from green (low) to red (high) by height; the network graphs
+rescale to the busiest moment in view, and each graph also shows its current, maximum and average
+value. Network speed is the sum of the interfaces the Network panel lists, so traffic that crosses
+two of them (a card and a bridge on top of it) counts twice: hide the extra one with `hide_ifaces`.
+Samples are only recorded while sysmon runs and is not paused, so the graphs start empty.
 
 Mouse: click a row to select it, click the selected row again for details, click a
 column header to sort by it, scroll the wheel to move. A click anywhere closes the
@@ -90,6 +100,7 @@ Copy `sysmon.conf.example` (installed in `/usr/share/doc/sysmon/`) to
     sort_order = desc     # desc or asc
     hide_interfaces = veth*, docker0   # network interfaces to hide (a trailing * matches any ending)
     hide_down = off                    # on: also hide interfaces whose link is down
+    gpu = on                           # on or off: the NVIDIA GPU panel (needs the NVIDIA driver)
 
 Problems in the file (an unknown option, a bad value) are reported in the footer on
 start-up, and the rest of the file is still used. The `mono` theme uses no colors at all:
@@ -126,11 +137,13 @@ the selected row is shown in reverse video.
 |---------------|-----------------------------------------------------------------|
 | `sysmon.c/.h` | collects CPU, temperatures, memory, network, disks              |
 | `proc.c/.h`   | reads `/proc/<pid>`, per-process CPU and I/O, sorting, tree, details |
+| `gpu.c/.h`    | NVIDIA GPU stats through NVML, loaded at run time with `dlopen` |
+| `history.c/.h`| the last 10 minutes of samples that the History graphs draw     |
 | `config.c/.h` | reads the config file                                           |
 | `ui.c/.h`     | drawing (panels, themes, popup), key and mouse handling         |
 | `main.c`      | terminal setup, main loop, decoding of keys and mouse reports   |
 
-Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4096 processes and
+Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4096 processes and
 64 folded branches are tracked; the constants are at the top of `sysmon.h` and `proc.h`.
 
 ## Known limitations
@@ -138,6 +151,9 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4096 proc
 - Linux only.
 - Per-core temperatures need the `coretemp` driver; without it the column is hidden.
 - Drive temperatures are shown for NVMe drives only.
+- The GPU panel supports NVIDIA cards only. It uses `libnvidia-ml.so.1` from the NVIDIA driver
+  (the `nvidia-utils` package on Arch), loaded when sysmon starts, so nothing extra is needed to
+  build it and machines without an NVIDIA card are unaffected. AMD and Intel GPUs are not shown.
 - If `/proc` is mounted with `hidepid`, only your own processes are visible.
 
 ## License

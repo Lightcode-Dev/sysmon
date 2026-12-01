@@ -29,6 +29,7 @@ void config_defaults(struct Config *cfg) {
     cfg->mouse = 1;
     strcpy(cfg->hide_ifaces, "veth*");   /* container plumbing: rarely interesting */
     cfg->hide_down = 0;
+    cfg->gpu = 1;
     cfg->tree = 0;
     cfg->sort_key = SORT_CPU;
     cfg->sort_desc = 1;
@@ -121,6 +122,9 @@ void config_load(struct Config *cfg) {
         } else if (!strcmp(key, "hide_down")) {
             b = parse_bool(val);
             if (b < 0) warn(cfg, n, "hide_down must be on or off, not", val); else cfg->hide_down = b;
+        } else if (!strcmp(key, "gpu")) {
+            b = parse_bool(val);
+            if (b < 0) warn(cfg, n, "gpu must be on or off, not", val); else cfg->gpu = b;
         } else if (!strcmp(key, "sort_order")) {
             if (!strcmp(val, "desc")) cfg->sort_desc = 1;
             else if (!strcmp(val, "asc")) cfg->sort_desc = 0;

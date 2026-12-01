@@ -27,6 +27,7 @@
 #include "proc.h"
 #include "config.h"
 #include "ui.h"
+#include "gpu.h"
 
 /* sig_atomic_t is the only type the C standard guarantees is safe to write
    from a signal handler. 'volatile' stops the compiler caching it in a
@@ -252,6 +253,7 @@ int main(void) {
     /* Take one throwaway sample first. CPU usage needs two samples to compare,
        so without this the first frame would show averages since boot. */
     get_system_status(&current_status);
+    if (cfg.gpu) gpu_update(&current_status.gpu);   /* loads the NVIDIA library the first time */
     proc_update(&procs, current_status.num_cores, current_status.cpu_total_ticks,
                 current_status.ram_total_gb, current_status.dt);
     sleep(SAMPLE_INTERVAL_SEC);
@@ -268,6 +270,8 @@ int main(void) {
     while (keep_running) {
         if (!ui.paused) {                /* paused: keep the last sample on screen */
             get_system_status(&current_status);
+            if (cfg.gpu) gpu_update(&current_status.gpu);
+            history_push(&ui.hist, &current_status);
             proc_update(&procs, current_status.num_cores, current_status.cpu_total_ticks,
                         current_status.ram_total_gb, current_status.dt);
             proc_build_view(&procs, ui.sort_key, ui.sort_desc, ui.tree, ui.filter);
@@ -322,6 +326,7 @@ int main(void) {
 
     /* Turn the mouse reporting off, restore the keyboard, cursor and normal screen */
     terminal_stop();
+    gpu_shutdown();
     printf("Shutting down system monitor gracefully...\n");
     return 0;
 }
