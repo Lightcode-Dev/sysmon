@@ -67,7 +67,7 @@ to a two-column layout that leaves more room).
 | `q`                    | quit (closes the popup first if it is open)         |
 
 History (`h`): the last 10 minutes of CPU usage, memory in use, download and upload speed, and
-(with an NVIDIA GPU) GPU load and video memory, one graph per value, newest on the right. It takes
+(with a GPU) GPU load and video memory, one graph per value, newest on the right. It takes
 the whole screen, so the process table is hidden until you press `h` or Esc again; `z`, `T` and `q`
 still work there. Percent graphs fade from green (low) to red (high) by height; the network graphs
 rescale to the busiest moment in view, and each graph also shows its current, maximum and average
@@ -100,7 +100,7 @@ Copy `sysmon.conf.example` (installed in `/usr/share/doc/sysmon/`) to
     sort_order = desc     # desc or asc
     hide_interfaces = veth*, docker0   # network interfaces to hide (a trailing * matches any ending)
     hide_down = off                    # on: also hide interfaces whose link is down
-    gpu = on                           # on or off: the NVIDIA GPU panel (needs the NVIDIA driver)
+    gpu = on                           # on or off: the GPU panel (NVIDIA or AMD)
 
 Problems in the file (an unknown option, a bad value) are reported in the footer on
 start-up, and the rest of the file is still used. The `mono` theme uses no colors at all:
@@ -137,7 +137,8 @@ the selected row is shown in reverse video.
 |---------------|-----------------------------------------------------------------|
 | `sysmon.c/.h` | collects CPU, temperatures, memory, network, disks              |
 | `proc.c/.h`   | reads `/proc/<pid>`, per-process CPU and I/O, sorting, tree, details |
-| `gpu.c/.h`    | NVIDIA GPU stats through NVML, loaded at run time with `dlopen` |
+| `gpu.c/.h`    | GPU stats: NVIDIA through NVML, loaded at run time with `dlopen` |
+| `gpu_amd.c/.h`| AMD GPU stats from sysfs, and the load of older Radeons from a register |
 | `history.c/.h`| the last 10 minutes of samples that the History graphs draw     |
 | `config.c/.h` | reads the config file                                           |
 | `ui.c/.h`     | drawing (panels, themes, popup), key and mouse handling         |
@@ -151,9 +152,31 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
 - Linux only.
 - Per-core temperatures need the `coretemp` driver; without it the column is hidden.
 - Drive temperatures are shown for NVMe drives only.
-- The GPU panel supports NVIDIA cards only. It uses `libnvidia-ml.so.1` from the NVIDIA driver
-  (the `nvidia-utils` package on Arch), loaded when sysmon starts, so nothing extra is needed to
-  build it and machines without an NVIDIA card are unaffected. AMD and Intel GPUs are not shown.
+- GPU panel: NVIDIA cards need the NVIDIA driver (`libnvidia-ml.so.1`, in `nvidia-utils` on Arch),
+  loaded at start-up. AMD cards need nothing: sysmon reads the kernel's sysfs files. Intel GPUs are
+  not shown yet. Neither is needed to build sysmon, and machines without such a card are unaffected.
+  What an AMD card shows depends on its age:
+
+  | Card                                         | Driver   | Shown                                              |
+  |----------------------------------------------|----------|----------------------------------------------------|
+  | GCN and newer (RX 400 and up, Ryzen graphics)| amdgpu   | load, video memory, temperature, power, fan, clocks |
+  | Radeon HD 2000 to HD 6000 (R600 to Cayman)   | radeon   | video memory, temperature, fan, clock; load if you can open the card's `/dev/dri/renderD*` (the `video` or `render` group) |
+  | Radeon 7000 to X1950 and IGPs such as the Xpress 200 (R100 to R580) | radeon | name, video memory; load only with read access to the card's registers |
+
+  Those oldest chips have no sensors and the kernel offers no way to read their registers, so
+  sysmon maps the card's register file (`/sys/bus/pci/devices/<card>/resource2`) and looks at the
+  "graphics engine busy" bit of the `RBBM_STATUS` register about 100 times in a quick burst each
+  second; the share of busy looks is the load. Reading that file needs root, so without it the
+  panel says "Util n/a (no permission)". Run sysmon with `sudo` to try it, or give a group read access
+  with a udev rule such as (put it in `/etc/udev/rules.d/99-gpu-regs.rules`):
+
+      SUBSYSTEM=="pci", ATTR{vendor}=="0x1002", ATTR{class}=="0x03*", RUN+="/bin/sh -c 'chgrp video /sys%p/resource2; chmod 640 /sys%p/resource2'"
+
+  For `radeon` cards the amount of video memory and how much is in use come from two kernel
+  ioctls on the card's render node (`/dev/dri/renderD*`), so being in the `video` or `render` group
+  is enough. If sysmon cannot open it, it shows the size of the card's PCI memory window instead,
+  marked "size only"; that can differ from the real amount, especially on an IGP. A card that is
+  powered down to save energy (a laptop's second GPU) is shown as such and not woken up.
 - If `/proc` is mounted with `hidepid`, only your own processes are visible.
 
 ## License

@@ -489,25 +489,38 @@ static int panel_gpu(const struct SystemStatus *st, int index, int row, int col,
     sprintf(title, "%s%.*s", prefix, maxn, name);
     box(row, col, w, 6, title, g->temp >= 0 ? right : NULL, g->temp >= 0 ? gpu_temp_col(g->temp) : NULL);
 
-    /* Load bar */
+    /* A GPU that is powered down to save energy is left alone: reading it would wake it up */
+    if (g->asleep) {
+        put(row + 1, col + 2, C_LABEL "Powered down to save energy" C_RESET);
+        put(row + 2, col + 2, C_LABEL "(not woken up just to read it)" C_RESET);
+        return 6;
+    }
+
+    /* Load bar. n/a with a hint means the card has a load reading that we may not open. */
     if (g->util_pct >= 0) {
         put(row + 1, col + 2, C_LABEL "Util " C_RESET);
         bar(row + 1, col + 7, bw, (float)g->util_pct);
         put(row + 1, col + 7 + bw + 1, "%s%5.1f%%" C_RESET, pct_col((float)g->util_pct), (float)g->util_pct);
+    } else if (g->util_hint) {
+        put(row + 1, col + 2, C_LABEL "Util  n/a " C_VALUE "(no permission, see README)" C_RESET);
     } else {
         put(row + 1, col + 2, C_LABEL "Util  n/a" C_RESET);
     }
 
-    /* Video memory bar and sizes */
-    if (g->mem_total_gb > 0.0f) {
+    /* Video memory: a bar and the sizes when the used amount is known, else just the size */
+    fmt_mem(total, g->mem_total_gb);
+    if (g->mem_total_gb > 0.0f && g->mem_used_gb >= 0.0f) {
         mem_pct = g->mem_used_gb / g->mem_total_gb * 100.0f;
         put(row + 2, col + 2, C_LABEL "VRAM " C_RESET);
         bar(row + 2, col + 7, bw, mem_pct);
         put(row + 2, col + 7 + bw + 1, "%s%5.1f%%" C_RESET, pct_col(mem_pct), mem_pct);
         fmt_mem(used, g->mem_used_gb);
-        fmt_mem(total, g->mem_total_gb);
         put(row + 3, col + 2, C_LABEL "Mem  " C_VALUE "%s" C_LABEL " / " C_VALUE "%s" C_RESET, used, total);
         off = 2 + 5 + (int)strlen(used) + 3 + (int)strlen(total);
+    } else if (g->mem_total_gb > 0.0f) {
+        put(row + 2, col + 2, C_LABEL "VRAM  n/a" C_RESET);
+        put(row + 3, col + 2, C_LABEL "Mem  " C_VALUE "%s" C_LABEL " (size only)" C_RESET, total);
+        off = 2 + 5 + (int)strlen(total) + 12;
     } else {
         put(row + 2, col + 2, C_LABEL "VRAM  n/a" C_RESET);
         off = 2;

@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "gpu.h"
+#include "gpu_amd.h"
 
 /* We do not include NVIDIA's header (it is not always installed). Instead we declare the few
    types NVML uses, copied from its documented layout, and look the functions up by name. */
@@ -120,31 +121,31 @@ static int gpu_open(void) {
     return 1;
 }
 
-void gpu_update(struct GpuStatus *status) {
+/* The NVIDIA GPUs, through NVML. Fills out[0..] and returns how many there are (0 without NVML). */
+static int nvml_update(struct GpuInfo *out, int max) {
     int i;
     unsigned int v;
     struct nvml_util u;
     struct nvml_mem m;
     struct GpuInfo *d;
+    int n;
 
     if (!g_tried) {                    /* first call: try to load the library, once */
         g_tried = 1;
         g_ok = gpu_open();
     }
-    if (!g_ok) {
-        status->available = 0;
-        status->count = 0;
-        return;
-    }
-    status->available = 1;
-    status->count = g_count;
-    for (i = 0; i < g_count; i++) {
-        d = &status->dev[i];
+    if (!g_ok) return 0;
+    n = (g_count < max) ? g_count : max;
+    for (i = 0; i < n; i++) {
+        d = &out[i];
+        memset(d, 0, sizeof(*d));
+        strcpy(d->vendor, "NVIDIA");
         strcpy(d->name, g_name[i]);
+        if (strncmp(d->name, "NVIDIA ", 7) == 0) memmove(d->name, d->name + 7, strlen(d->name + 7) + 1);
         d->util_pct = -1;
         d->mem_ctrl_pct = -1;
         d->mem_total_gb = 0.0f;
-        d->mem_used_gb = 0.0f;
+        d->mem_used_gb = -1.0f;
         d->temp = -1;
         d->power_w = -1;
         d->power_limit_w = -1;
@@ -167,9 +168,23 @@ void gpu_update(struct GpuStatus *status) {
         if (p_clock != NULL && p_clock(g_dev[i], NVML_CLOCK_GRAPHICS, &v) == 0) d->clock_mhz = (int)v;
         if (p_clock != NULL && p_clock(g_dev[i], NVML_CLOCK_MEM, &v) == 0) d->mem_clock_mhz = (int)v;
     }
+    return n;
+}
+
+void gpu_update(struct GpuStatus *status) {
+    int n;
+
+    n = nvml_update(status->dev, MAX_GPUS);
+#ifdef SYSMON_TEST_ROOT                  /* set only by the tests, to read a made-up directory tree */
+    amd_set_root(SYSMON_TEST_ROOT);
+#endif
+    n += amd_scan(status->dev + n, MAX_GPUS - n);
+    status->count = n;
+    status->available = (n > 0);
 }
 
 void gpu_shutdown(void) {
+    amd_shutdown();
     if (g_ok && p_shutdown != NULL) p_shutdown();
     if (g_lib != NULL) dlclose(g_lib);
     g_lib = NULL;

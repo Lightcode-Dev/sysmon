@@ -40,7 +40,7 @@ void history_push(struct History *h, const struct SystemStatus *st) {
     if (st->gpu.available && st->gpu.count > 0) {
         h->gpu_seen = 1;
         if (st->gpu.dev[0].util_pct >= 0) gpu = (float)st->gpu.dev[0].util_pct;
-        if (st->gpu.dev[0].mem_total_gb > 0.0f) {
+        if (st->gpu.dev[0].mem_total_gb > 0.0f && st->gpu.dev[0].mem_used_gb >= 0.0f) {
             vram = st->gpu.dev[0].mem_used_gb / st->gpu.dev[0].mem_total_gb * 100.0f;
         }
     }

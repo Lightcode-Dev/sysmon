@@ -24,8 +24,9 @@ sort_order = desc
 # so veth* hides every container interface. Names are matched ignoring case.
 hide_interfaces = veth*
 
-# Show a panel for NVIDIA GPUs (load, video memory, temperature, power, fan, clocks).
-# It appears only when an NVIDIA driver is installed; otherwise this setting does nothing.
+# Show a panel for GPUs: NVIDIA (needs the NVIDIA driver) and AMD (nothing extra needed).
+# It shows load, video memory, temperature, power, fan and clocks, as far as the card has them.
+# It appears only when a GPU is found; otherwise this setting does nothing.
 # On a laptop with hybrid graphics, reading the GPU every second can keep it awake and cost
 # battery: turn this off there if you care.
 gpu = on
