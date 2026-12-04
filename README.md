@@ -177,6 +177,10 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
   is enough. If sysmon cannot open it, it shows the size of the card's PCI memory window instead,
   marked "size only"; that can differ from the real amount, especially on an IGP. A card that is
   powered down to save energy (a laptop's second GPU) is shown as such and not woken up.
+  NVIDIA cards get the same care: sysmon checks the power state in sysfs before it calls NVML,
+  and when every NVIDIA card is asleep it does not call NVML at all. Once something else has
+  woken a card, reading it every second may keep it from going back to sleep: set `gpu = off`
+  if that matters.
 - If `/proc` is mounted with `hidepid`, only your own processes are visible.
 
 ## License

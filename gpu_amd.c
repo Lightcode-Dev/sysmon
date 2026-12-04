@@ -192,16 +192,18 @@ static int lookup_amdgpu_ids(unsigned long dev, unsigned long rev, char *out, si
     return 0;
 }
 
-/* pci.ids: a vendor line "1002  Advanced Micro Devices..." at the left edge, then one tab-indented
+/* pci.ids: a vendor line ("1002  Advanced Micro Devices...") at the left edge, then one tab-indented
    line per device ("<tab>5a61  RC410 [Radeon Xpress 200]"); two tabs mean a subsystem, which we skip. */
-static int lookup_pci_ids(unsigned long dev, char *out, size_t n) {
+static int lookup_pci_ids(unsigned long vendor, unsigned long dev, char *out, size_t n) {
     static const char *const paths[] = {
         "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids", "/usr/pci.ids"
     };
     FILE *f;
-    char path[200], line[256], raw[128];
+    char path[200], line[256], raw[128], vstr[8];
     unsigned long d;
     int i, in_vendor;
+
+    sprintf(vstr, "%04lx", vendor);                   /* pci.ids writes IDs in lower-case hex */
 
     for (i = 0; i < 4; i++) {
         snprintf(path, sizeof(path), "%s%s", g_root, paths[i]);
@@ -212,7 +214,7 @@ static int lookup_pci_ids(unsigned long dev, char *out, size_t n) {
             if (line[0] == '#' || line[0] == '\n') continue;
             if (line[0] != '\t') {                       /* a vendor line (or a class, further down) */
                 if (in_vendor) break;                    /* we passed the end of AMD's block */
-                in_vendor = (strncmp(line, "1002", 4) == 0);
+                in_vendor = (strncmp(line, vstr, 4) == 0);
                 continue;
             }
             if (!in_vendor || line[1] == '\t') continue;
@@ -366,7 +368,7 @@ static void amd_discover(void) {
 
         a->name[0] = '\0';
         if (!(a->is_amdgpu && lookup_amdgpu_ids(devid, rev, a->name, sizeof(a->name))) &&
-            !lookup_pci_ids(devid, a->name, sizeof(a->name))) {
+            !lookup_pci_ids(0x1002ul, devid, a->name, sizeof(a->name))) {
             sprintf(a->name, "AMD GPU %04lx", devid);
         }
 
@@ -467,14 +469,11 @@ static void read_hwmon(const struct AmdDev *a, struct GpuInfo *g) {
     if (read_double(path, &v)) g->mem_clock_mhz = (int)(v / 1000000.0 + 0.5);
 }
 
-static void read_one(struct AmdDev *a, struct GpuInfo *g) {
-    char path[260], state[32];
-    double v;
-    int pct;
-
+/* An entry with nothing known yet: every value is "unknown" */
+static void blank_info(struct GpuInfo *g, const char *vendor, const char *name) {
     memset(g, 0, sizeof(*g));
-    strcpy(g->vendor, "AMD");
-    snprintf(g->name, sizeof(g->name), "%s", a->name);
+    snprintf(g->vendor, sizeof(g->vendor), "%s", vendor);
+    snprintf(g->name, sizeof(g->name), "%s", name);
     g->util_pct = -1;
     g->mem_ctrl_pct = -1;
     g->mem_used_gb = -1.0f;
@@ -482,6 +481,14 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
     g->power_w = -1;
     g->power_limit_w = -1;
     g->fan_pct = -1;
+}
+
+static void read_one(struct AmdDev *a, struct GpuInfo *g) {
+    char path[260], state[32];
+    double v;
+    int pct;
+
+    blank_info(g, "AMD", a->name);
 
     /* A card that is powered down to save energy (a laptop's second GPU) must not be woken by us:
        reading most of its files would do that. Its state file can be read safely. */
@@ -519,6 +526,51 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
     }
 
     read_hwmon(a, g);
+}
+
+/* NVIDIA cards that the proprietary driver runs, found through sysfs without calling NVML (NVML
+   would wake a card that is powered down). Reading the vendor, class, device and power state
+   files does not wake anything. */
+int nvidia_sleep_check(struct GpuInfo *out, int max, int *asleep) {
+    DIR *d;
+    struct dirent *e;
+    char base[260], dir[320], path[360], link[160], state[32], name[48], *drv;
+    unsigned long vendor, cls, devid;
+    ssize_t len;
+    int n;
+
+    *asleep = 0;
+    n = 0;
+    snprintf(base, sizeof(base), "%s/sys/bus/pci/devices", g_root);
+    d = opendir(base);
+    if (d == NULL) return 0;
+    while ((e = readdir(d)) != NULL && n < max) {
+        if (e->d_name[0] == '.') continue;
+        snprintf(dir, sizeof(dir), "%s/%.40s", base, e->d_name);
+        join(path, sizeof(path), dir, "vendor");
+        if (!read_hex(path, &vendor) || vendor != 0x10deul) continue;      /* not NVIDIA */
+        join(path, sizeof(path), dir, "class");
+        if (!read_hex(path, &cls) || (cls >> 16) != 0x03ul) continue;      /* not a display controller */
+        join(path, sizeof(path), dir, "driver");
+        len = readlink(path, link, sizeof(link) - 1);
+        if (len <= 0) continue;
+        link[len] = '\0';
+        drv = strrchr(link, '/');
+        drv = (drv != NULL) ? drv + 1 : link;
+        if (strcmp(drv, "nvidia") != 0) continue;       /* nouveau and others are not read through NVML */
+        join(path, sizeof(path), dir, "device");
+        if (!read_hex(path, &devid)) devid = 0;
+        if (!lookup_pci_ids(0x10deul, devid, name, sizeof(name))) strcpy(name, "NVIDIA GPU");
+        blank_info(&out[n], "NVIDIA", name);
+        join(path, sizeof(path), dir, "power/runtime_status");
+        if (read_text(path, state, sizeof(state)) && strcmp(state, "suspended") == 0) {
+            out[n].asleep = 1;
+            (*asleep)++;
+        }
+        n++;
+    }
+    closedir(d);
+    return n;
 }
 
 int amd_scan(struct GpuInfo *out, int max) {

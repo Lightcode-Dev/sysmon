@@ -172,12 +172,22 @@ static int nvml_update(struct GpuInfo *out, int max) {
 }
 
 void gpu_update(struct GpuStatus *status) {
-    int n;
+    int n, total, asleep;
+    struct GpuInfo sleepers[MAX_GPUS];
 
-    n = nvml_update(status->dev, MAX_GPUS);
 #ifdef SYSMON_TEST_ROOT                  /* set only by the tests, to read a made-up directory tree */
     amd_set_root(SYSMON_TEST_ROOT);
 #endif
+    /* On a laptop with hybrid graphics the NVIDIA card is usually powered down, and asking NVML
+       about it would wake it up (and cost battery). So look at its power state in sysfs first: if
+       every NVIDIA card is asleep, show them as asleep and do not call NVML at all. */
+    total = nvidia_sleep_check(sleepers, MAX_GPUS, &asleep);
+    if (total > 0 && asleep == total) {
+        memcpy(status->dev, sleepers, (size_t)total * sizeof(sleepers[0]));
+        n = total;
+    } else {
+        n = nvml_update(status->dev, MAX_GPUS);
+    }
     n += amd_scan(status->dev + n, MAX_GPUS - n);
     status->count = n;
     status->available = (n > 0);
