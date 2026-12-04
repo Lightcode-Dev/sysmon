@@ -21,6 +21,8 @@
 #include <string.h>
 #include "gpu.h"
 #include "gpu_amd.h"
+#include "gpu_intel.h"
+#include "gpu_sysfs.h"
 
 /* We do not include NVIDIA's header (it is not always installed). Instead we declare the few
    types NVML uses, copied from its documented layout, and look the functions up by name. */
@@ -176,7 +178,7 @@ void gpu_update(struct GpuStatus *status) {
     struct GpuInfo sleepers[MAX_GPUS];
 
 #ifdef SYSMON_TEST_ROOT                  /* set only by the tests, to read a made-up directory tree */
-    amd_set_root(SYSMON_TEST_ROOT);
+    gpu_set_root(SYSMON_TEST_ROOT);
 #endif
     /* On a laptop with hybrid graphics the NVIDIA card is usually powered down, and asking NVML
        about it would wake it up (and cost battery). So look at its power state in sysfs first: if
@@ -189,12 +191,14 @@ void gpu_update(struct GpuStatus *status) {
         n = nvml_update(status->dev, MAX_GPUS);
     }
     n += amd_scan(status->dev + n, MAX_GPUS - n);
+    n += intel_scan(status->dev + n, MAX_GPUS - n);
     status->count = n;
     status->available = (n > 0);
 }
 
 void gpu_shutdown(void) {
     amd_shutdown();
+    intel_shutdown();
     if (g_ok && p_shutdown != NULL) p_shutdown();
     if (g_lib != NULL) dlclose(g_lib);
     g_lib = NULL;

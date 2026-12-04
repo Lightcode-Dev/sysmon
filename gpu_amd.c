@@ -29,6 +29,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "gpu_amd.h"
+#include "gpu_sysfs.h"
 #include "gpu_amd_ids.h"
 
 /* How an AMD GPU can be read depends on its age and driver:
@@ -95,81 +96,11 @@ struct AmdDev {
 static struct AmdDev g_amd[MAX_GPUS];
 static int g_amd_n;
 static int g_amd_tried;
-static char g_root[128];
 
-void amd_set_root(const char *root) {
-    snprintf(g_root, sizeof(g_root), "%s", root);
-}
 
 /* ---- small file helpers ---- */
 
-/* Read the first line of a file into buf, without the newline. Returns 1 on success. */
-static int read_text(const char *path, char *buf, size_t n) {
-    FILE *f;
-    size_t len;
-
-    f = fopen(path, "r");
-    if (f == NULL) return 0;
-    if (fgets(buf, (int)n, f) == NULL) {
-        fclose(f);
-        return 0;
-    }
-    fclose(f);
-    len = strlen(buf);
-    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
-    return 1;
-}
-
-/* A number from a file. A double holds whole numbers exactly up to 2^53, so byte counts
-   above 4 GB are safe even where long is only 32 bits. */
-static int read_double(const char *path, double *out) {
-    char buf[64];
-    char *end;
-
-    if (!read_text(path, buf, sizeof(buf))) return 0;
-    *out = strtod(buf, &end);
-    return end != buf;
-}
-
-static int read_hex(const char *path, unsigned long *out) {
-    char buf[64];
-    char *end;
-
-    if (!read_text(path, buf, sizeof(buf))) return 0;
-    *out = strtoul(buf, &end, 0);                 /* base 0 accepts the "0x" prefix */
-    return end != buf;
-}
-
-/* path = dir + "/" + file */
-static void join(char *out, size_t n, const char *dir, const char *file) {
-    snprintf(out, n, "%s/%s", dir, file);
-}
-
 /* ---- names ---- */
-
-/* "RC410 [Radeon Xpress 200]" -> "Radeon Xpress 200": the part in the last pair of brackets is
-   the marketing name; without brackets the whole text is kept. A leading "AMD " or "ATI " goes. */
-static void clean_name(char *out, size_t n, const char *raw) {
-    const char *open_b, *close_b, *p;
-    size_t len;
-
-    open_b = strrchr(raw, '[');
-    close_b = open_b != NULL ? strchr(open_b, ']') : NULL;
-    if (open_b != NULL && close_b != NULL && close_b > open_b + 1) {
-        p = open_b + 1;
-        len = (size_t)(close_b - p);
-    } else {
-        p = raw;
-        len = strlen(raw);
-    }
-    if (len > 4 && (strncmp(p, "AMD ", 4) == 0 || strncmp(p, "ATI ", 4) == 0)) {
-        p += 4;
-        len -= 4;
-    }
-    if (len > n - 1) len = n - 1;
-    memcpy(out, p, len);
-    out[len] = '\0';
-}
 
 /* libdrm's amdgpu.ids has the marketing name for each device and revision: "73FF,<tab>C7,<tab>name" */
 static int lookup_amdgpu_ids(unsigned long dev, unsigned long rev, char *out, size_t n) {
@@ -177,55 +108,18 @@ static int lookup_amdgpu_ids(unsigned long dev, unsigned long rev, char *out, si
     char path[200], line[256], raw[128];
     unsigned long d, r;
 
-    snprintf(path, sizeof(path), "%s/usr/share/libdrm/amdgpu.ids", g_root);
+    snprintf(path, sizeof(path), "%s/usr/share/libdrm/amdgpu.ids", gpu_root());
     f = fopen(path, "r");
     if (f == NULL) return 0;
     while (fgets(line, sizeof(line), f) != NULL) {
         if (line[0] == '#') continue;
         if (sscanf(line, "%lx , %lx , %127[^\n]", &d, &r, raw) == 3 && d == dev && r == rev) {
             fclose(f);
-            clean_name(out, n, raw);
+            sys_clean_name(out, n, raw);
             return 1;
         }
     }
     fclose(f);
-    return 0;
-}
-
-/* pci.ids: a vendor line ("1002  Advanced Micro Devices...") at the left edge, then one tab-indented
-   line per device ("<tab>5a61  RC410 [Radeon Xpress 200]"); two tabs mean a subsystem, which we skip. */
-static int lookup_pci_ids(unsigned long vendor, unsigned long dev, char *out, size_t n) {
-    static const char *const paths[] = {
-        "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids", "/usr/pci.ids"
-    };
-    FILE *f;
-    char path[200], line[256], raw[128], vstr[8];
-    unsigned long d;
-    int i, in_vendor;
-
-    sprintf(vstr, "%04lx", vendor);                   /* pci.ids writes IDs in lower-case hex */
-
-    for (i = 0; i < 4; i++) {
-        snprintf(path, sizeof(path), "%s%s", g_root, paths[i]);
-        f = fopen(path, "r");
-        if (f == NULL) continue;
-        in_vendor = 0;
-        while (fgets(line, sizeof(line), f) != NULL) {
-            if (line[0] == '#' || line[0] == '\n') continue;
-            if (line[0] != '\t') {                       /* a vendor line (or a class, further down) */
-                if (in_vendor) break;                    /* we passed the end of AMD's block */
-                in_vendor = (strncmp(line, vstr, 4) == 0);
-                continue;
-            }
-            if (!in_vendor || line[1] == '\t') continue;
-            if (sscanf(line + 1, "%lx %127[^\n]", &d, raw) == 2 && d == dev) {
-                fclose(f);
-                clean_name(out, n, raw);
-                return 1;
-            }
-        }
-        fclose(f);
-    }
     return 0;
 }
 
@@ -250,7 +144,7 @@ static void open_mmio(struct AmdDev *a) {
     int fd;
     void *p;
 
-    join(path, sizeof(path), a->dir, "resource2");
+    sys_join(path, sizeof(path), a->dir, "resource2");
     fd = open(path, O_RDONLY | O_SYNC);
     if (fd < 0) {
         a->no_permission = (errno == EACCES || errno == EPERM);
@@ -279,12 +173,12 @@ static void open_drm(struct AmdDev *a, int want_hint) {
     DIR *d;
     struct dirent *e;
 
-    join(path, sizeof(path), a->dir, "drm");
+    sys_join(path, sizeof(path), a->dir, "drm");
     d = opendir(path);
     if (d == NULL) return;
     while ((e = readdir(d)) != NULL) {
         if (strncmp(e->d_name, "renderD", 7) == 0) {
-            snprintf(dev, sizeof(dev), "%s/dev/dri/%.40s", g_root, e->d_name);
+            snprintf(dev, sizeof(dev), "%s/dev/dri/%.40s", gpu_root(), e->d_name);
             a->fd = open(dev, O_RDWR);
             if (a->fd >= 0) break;
             if (want_hint && (errno == EACCES || errno == EPERM)) a->no_permission = 1;
@@ -316,24 +210,6 @@ static double read_vram_used(struct AmdDev *a) {
     return (double)used;
 }
 
-static void find_hwmon(struct AmdDev *a) {
-    char path[240];
-    DIR *d;
-    struct dirent *e;
-
-    a->hwmon[0] = '\0';
-    join(path, sizeof(path), a->dir, "hwmon");
-    d = opendir(path);
-    if (d == NULL) return;
-    while ((e = readdir(d)) != NULL) {
-        if (strncmp(e->d_name, "hwmon", 5) == 0) {
-            snprintf(a->hwmon, sizeof(a->hwmon), "%s/%.40s", path, e->d_name);
-            break;
-        }
-    }
-    closedir(d);
-}
-
 static void amd_discover(void) {
     int card;
     char path[260], link[160], *base;
@@ -347,16 +223,16 @@ static void amd_discover(void) {
         a = &g_amd[g_amd_n];
         memset(a, 0, sizeof(*a));
         a->fd = -1;
-        snprintf(a->dir, sizeof(a->dir), "%s/sys/class/drm/card%d/device", g_root, card);
-        join(path, sizeof(path), a->dir, "vendor");
-        if (!read_hex(path, &vendor) || vendor != 0x1002ul) continue;      /* not AMD/ATI */
-        join(path, sizeof(path), a->dir, "device");
-        if (!read_hex(path, &devid)) continue;
-        join(path, sizeof(path), a->dir, "revision");
-        if (!read_hex(path, &rev)) rev = 0;
+        snprintf(a->dir, sizeof(a->dir), "%s/sys/class/drm/card%d/device", gpu_root(), card);
+        sys_join(path, sizeof(path), a->dir, "vendor");
+        if (!sys_read_hex(path, &vendor) || vendor != 0x1002ul) continue;      /* not AMD/ATI */
+        sys_join(path, sizeof(path), a->dir, "device");
+        if (!sys_read_hex(path, &devid)) continue;
+        sys_join(path, sizeof(path), a->dir, "revision");
+        if (!sys_read_hex(path, &rev)) rev = 0;
 
         /* Which kernel driver has it? The "driver" link points at .../drivers/amdgpu or radeon */
-        join(path, sizeof(path), a->dir, "driver");
+        sys_join(path, sizeof(path), a->dir, "driver");
         len = readlink(path, link, sizeof(link) - 1);
         if (len > 0) {
             link[len] = '\0';
@@ -368,14 +244,14 @@ static void amd_discover(void) {
 
         a->name[0] = '\0';
         if (!(a->is_amdgpu && lookup_amdgpu_ids(devid, rev, a->name, sizeof(a->name))) &&
-            !lookup_pci_ids(0x1002ul, devid, a->name, sizeof(a->name))) {
+            !sys_pci_name(0x1002ul, devid, a->name, sizeof(a->name))) {
             sprintf(a->name, "AMD GPU %04lx", devid);
         }
 
-        find_hwmon(a);
+        sys_find_hwmon(a->dir, a->hwmon, sizeof(a->hwmon));
 
         /* Choose where the load comes from */
-        join(path, sizeof(path), a->dir, "gpu_busy_percent");
+        sys_join(path, sizeof(path), a->dir, "gpu_busy_percent");
         if (access(path, R_OK) == 0) {
             a->busy_mode = BUSY_SYSFS;
         } else if (a->is_radeon) {
@@ -386,7 +262,7 @@ static void amd_discover(void) {
         }
 
         /* The size of BAR 0 is the window onto video memory (for an IGP, the memory set aside for it) */
-        join(path, sizeof(path), a->dir, "resource0");
+        sys_join(path, sizeof(path), a->dir, "resource0");
         if (!a->is_amdgpu && stat(path, &st) == 0) a->aperture = (double)st.st_size;
 
         g_amd_n++;
@@ -431,76 +307,23 @@ static int sample_busy(struct AmdDev *a) {
     return (busy * 100 + BUSY_LOOKS / 2) / BUSY_LOOKS;
 }
 
-static void read_hwmon(const struct AmdDev *a, struct GpuInfo *g) {
-    char path[360];
-    double v, pwm, pwm_max, rpm, rpm_max;
-
-    if (a->hwmon[0] == '\0') return;
-
-    join(path, sizeof(path), a->hwmon, "temp1_input");                 /* millidegrees C */
-    if (read_double(path, &v)) g->temp = (int)(v / 1000.0 + 0.5);
-
-    join(path, sizeof(path), a->hwmon, "power1_average");              /* microwatts */
-    if (!read_double(path, &v)) {
-        join(path, sizeof(path), a->hwmon, "power1_input");
-        if (!read_double(path, &v)) v = -1.0;
-    }
-    if (v >= 0.0) g->power_w = (int)(v / 1000000.0 + 0.5);
-    join(path, sizeof(path), a->hwmon, "power1_cap");
-    if (read_double(path, &v) && v > 0.0) g->power_limit_w = (int)(v / 1000000.0 + 0.5);
-
-    join(path, sizeof(path), a->hwmon, "pwm1");                        /* 0 to pwm1_max (255) */
-    if (read_double(path, &pwm)) {
-        pwm_max = 255.0;
-        join(path, sizeof(path), a->hwmon, "pwm1_max");
-        if (!read_double(path, &pwm_max) || pwm_max <= 0.0) pwm_max = 255.0;
-        g->fan_pct = (int)(pwm * 100.0 / pwm_max + 0.5);
-    } else {
-        join(path, sizeof(path), a->hwmon, "fan1_input");
-        if (read_double(path, &rpm)) {
-            join(path, sizeof(path), a->hwmon, "fan1_max");
-            if (read_double(path, &rpm_max) && rpm_max > 0.0) g->fan_pct = (int)(rpm * 100.0 / rpm_max + 0.5);
-        }
-    }
-
-    join(path, sizeof(path), a->hwmon, "freq1_input");                 /* Hz */
-    if (read_double(path, &v)) g->clock_mhz = (int)(v / 1000000.0 + 0.5);
-    join(path, sizeof(path), a->hwmon, "freq2_input");
-    if (read_double(path, &v)) g->mem_clock_mhz = (int)(v / 1000000.0 + 0.5);
-}
-
-/* An entry with nothing known yet: every value is "unknown" */
-static void blank_info(struct GpuInfo *g, const char *vendor, const char *name) {
-    memset(g, 0, sizeof(*g));
-    snprintf(g->vendor, sizeof(g->vendor), "%s", vendor);
-    snprintf(g->name, sizeof(g->name), "%s", name);
-    g->util_pct = -1;
-    g->mem_ctrl_pct = -1;
-    g->mem_used_gb = -1.0f;
-    g->temp = -1;
-    g->power_w = -1;
-    g->power_limit_w = -1;
-    g->fan_pct = -1;
-}
-
 static void read_one(struct AmdDev *a, struct GpuInfo *g) {
-    char path[260], state[32];
+    char path[260];
     double v;
     int pct;
 
-    blank_info(g, "AMD", a->name);
+    sys_blank_info(g, "AMD", a->name);
 
     /* A card that is powered down to save energy (a laptop's second GPU) must not be woken by us:
-       reading most of its files would do that. Its state file can be read safely. */
-    join(path, sizeof(path), a->dir, "power/runtime_status");
-    if (read_text(path, state, sizeof(state)) && strcmp(state, "suspended") == 0) {
+       reading most of its files would do that. Its power state can be read safely. */
+    if (sys_is_asleep(a->dir)) {
         g->asleep = 1;
         return;
     }
 
     if (a->busy_mode == BUSY_SYSFS) {
-        join(path, sizeof(path), a->dir, "gpu_busy_percent");
-        if (read_double(path, &v)) g->util_pct = (int)v;
+        sys_join(path, sizeof(path), a->dir, "gpu_busy_percent");
+        if (sys_read_double(path, &v)) g->util_pct = (int)v;
     } else if (a->busy_mode == BUSY_MMIO || a->busy_mode == BUSY_IOCTL) {
         pct = sample_busy(a);
         if (pct >= 0) g->util_pct = pct;
@@ -509,14 +332,14 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
     }
     if (g->util_pct > 100) g->util_pct = 100;
 
-    join(path, sizeof(path), a->dir, "mem_busy_percent");
-    if (read_double(path, &v)) g->mem_ctrl_pct = (int)v;
+    sys_join(path, sizeof(path), a->dir, "mem_busy_percent");
+    if (sys_read_double(path, &v)) g->mem_ctrl_pct = (int)v;
 
-    join(path, sizeof(path), a->dir, "mem_info_vram_total");           /* amdgpu: bytes */
-    if (read_double(path, &v) && v > 0.0) {
+    sys_join(path, sizeof(path), a->dir, "mem_info_vram_total");           /* amdgpu: bytes */
+    if (sys_read_double(path, &v) && v > 0.0) {
         g->mem_total_gb = (float)(v / 1073741824.0);
-        join(path, sizeof(path), a->dir, "mem_info_vram_used");
-        if (read_double(path, &v)) g->mem_used_gb = (float)(v / 1073741824.0);
+        sys_join(path, sizeof(path), a->dir, "mem_info_vram_used");
+        if (sys_read_double(path, &v)) g->mem_used_gb = (float)(v / 1073741824.0);
     } else if (a->vram_total > 0.0) {                                  /* radeon: from the DRM ioctls */
         g->mem_total_gb = (float)(a->vram_total / 1073741824.0);
         v = read_vram_used(a);
@@ -525,52 +348,7 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
         g->mem_total_gb = (float)(a->aperture / 1073741824.0);
     }
 
-    read_hwmon(a, g);
-}
-
-/* NVIDIA cards that the proprietary driver runs, found through sysfs without calling NVML (NVML
-   would wake a card that is powered down). Reading the vendor, class, device and power state
-   files does not wake anything. */
-int nvidia_sleep_check(struct GpuInfo *out, int max, int *asleep) {
-    DIR *d;
-    struct dirent *e;
-    char base[260], dir[320], path[360], link[160], state[32], name[48], *drv;
-    unsigned long vendor, cls, devid;
-    ssize_t len;
-    int n;
-
-    *asleep = 0;
-    n = 0;
-    snprintf(base, sizeof(base), "%s/sys/bus/pci/devices", g_root);
-    d = opendir(base);
-    if (d == NULL) return 0;
-    while ((e = readdir(d)) != NULL && n < max) {
-        if (e->d_name[0] == '.') continue;
-        snprintf(dir, sizeof(dir), "%s/%.40s", base, e->d_name);
-        join(path, sizeof(path), dir, "vendor");
-        if (!read_hex(path, &vendor) || vendor != 0x10deul) continue;      /* not NVIDIA */
-        join(path, sizeof(path), dir, "class");
-        if (!read_hex(path, &cls) || (cls >> 16) != 0x03ul) continue;      /* not a display controller */
-        join(path, sizeof(path), dir, "driver");
-        len = readlink(path, link, sizeof(link) - 1);
-        if (len <= 0) continue;
-        link[len] = '\0';
-        drv = strrchr(link, '/');
-        drv = (drv != NULL) ? drv + 1 : link;
-        if (strcmp(drv, "nvidia") != 0) continue;       /* nouveau and others are not read through NVML */
-        join(path, sizeof(path), dir, "device");
-        if (!read_hex(path, &devid)) devid = 0;
-        if (!lookup_pci_ids(0x10deul, devid, name, sizeof(name))) strcpy(name, "NVIDIA GPU");
-        blank_info(&out[n], "NVIDIA", name);
-        join(path, sizeof(path), dir, "power/runtime_status");
-        if (read_text(path, state, sizeof(state)) && strcmp(state, "suspended") == 0) {
-            out[n].asleep = 1;
-            (*asleep)++;
-        }
-        n++;
-    }
-    closedir(d);
-    return n;
+    sys_read_hwmon(a->hwmon, g);
 }
 
 int amd_scan(struct GpuInfo *out, int max) {

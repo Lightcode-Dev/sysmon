@@ -20,13 +20,15 @@
 
 #define MAX_GPUS 4             /* upper limit of GPUs we show */
 
-/* One GPU (NVIDIA through NVML, AMD through sysfs). Any value the driver would not give us is -1 (or 0 for clocks),
+/* One GPU (NVIDIA through NVML, AMD and Intel through sysfs). Any value the driver would not give us is -1 (or 0 for clocks),
    and the screen shows "n/a" for it. */
 struct GpuInfo {
-    char vendor[8];            /* "NVIDIA" or "AMD" */
+    char vendor[8];            /* "NVIDIA", "AMD" or "Intel" */
     char name[48];             /* e.g. "GeForce GTX 1660 Ti" */
     int asleep;                /* 1 = powered down to save energy: we did not wake it to read it */
     int util_hint;             /* 1 = the load exists but we may not read it (needs more permission) */
+    int shared_mem;            /* 1 = no video memory of its own: it uses main memory (an integrated GPU) */
+    int util_est;              /* 1 = util_pct is an estimate (the panel marks it with a ~) */
     int util_pct;              /* how busy the GPU is, 0-100 */
     int mem_ctrl_pct;          /* how busy the memory controller is, 0-100 */
     float mem_total_gb;        /* video memory (0 if unknown) */
@@ -45,9 +47,9 @@ struct GpuStatus {
     struct GpuInfo dev[MAX_GPUS];
 };
 
-/* Read every GPU: NVIDIA ones first, then AMD ones. NVIDIA's management library (libnvidia-ml,
-   part of the NVIDIA driver) is loaded at run time with dlopen on the first call, and AMD cards
-   are read from sysfs, so sysmon needs nothing extra to build or to run on a machine without
+/* Read every GPU: NVIDIA ones first, then AMD, then Intel ones. NVIDIA's management library (libnvidia-ml,
+   part of the NVIDIA driver) is loaded at run time with dlopen on the first call, and AMD and Intel
+   cards are read from sysfs, so sysmon needs nothing extra to build or to run on a machine without
    such a card: there, available just stays 0. */
 void gpu_update(struct GpuStatus *status);
 

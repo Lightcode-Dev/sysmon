@@ -139,6 +139,8 @@ the selected row is shown in reverse video.
 | `proc.c/.h`   | reads `/proc/<pid>`, per-process CPU and I/O, sorting, tree, details |
 | `gpu.c/.h`    | GPU stats: NVIDIA through NVML, loaded at run time with `dlopen` |
 | `gpu_amd.c/.h`| AMD GPU stats from sysfs, and the load of older Radeons from a register |
+| `gpu_intel.c/.h` | Intel GPU stats from sysfs (the i915 and xe drivers) |
+| `gpu_sysfs.c/.h` | file reading and name lookup shared by the GPU readers |
 | `history.c/.h`| the last 10 minutes of samples that the History graphs draw     |
 | `config.c/.h` | reads the config file                                           |
 | `ui.c/.h`     | drawing (panels, themes, popup), key and mouse handling         |
@@ -153,8 +155,8 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
 - Per-core temperatures need the `coretemp` driver; without it the column is hidden.
 - Drive temperatures are shown for NVMe drives only.
 - GPU panel: NVIDIA cards need the NVIDIA driver (`libnvidia-ml.so.1`, in `nvidia-utils` on Arch),
-  loaded at start-up. AMD cards need nothing: sysmon reads the kernel's sysfs files. Intel GPUs are
-  not shown yet. Neither is needed to build sysmon, and machines without such a card are unaffected.
+  loaded at start-up. AMD and Intel cards need nothing: sysmon reads the kernel's sysfs files.
+  None of this is needed to build sysmon, and machines without such a card are unaffected.
   What an AMD card shows depends on its age:
 
   | Card                                         | Driver   | Shown                                              |
@@ -171,6 +173,22 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
   with a udev rule such as (put it in `/etc/udev/rules.d/99-gpu-regs.rules`):
 
       SUBSYSTEM=="pci", ATTR{vendor}=="0x1002", ATTR{class}=="0x03*", RUN+="/bin/sh -c 'chgrp video /sys%p/resource2; chmod 640 /sys%p/resource2'"
+
+  Intel GPUs (the `i915` and `xe` drivers) show their clock and a load figure. Integrated ones have
+  no sensors and no memory of their own (the panel says so); cards with their own memory show no
+  memory figure yet. How the load is found depends on what sysmon may read:
+
+  - With permission to open the driver's `perf` counters (root, `CAP_PERFMON`, or
+    `kernel.perf_event_paranoid` at 0 or lower) on `i915`, it is the busiest engine's busy time
+    (render, copy, video, video enhance): the same numbers `intel_gpu_top` shows. Most
+    distributions allow this for root only. A way to give a program the permission without
+    running it as root is `sudo setcap cap_perfmon+ep /usr/bin/sysmon`; I have not tried that.
+  - Without it, and always on `xe`, the load is an estimate: the kernel counts how long the GPU
+    spends in its deepest sleep state (RC6), and 100% minus the share of time asleep is shown.
+    The panel marks it `Util~`. It is generous: a GPU doing light, steady work such as a video
+    encode never goes to sleep, so it reads 100% while using a fraction of the GPU.
+
+  The first reading after start-up shows `n/a`, because a load needs two readings.
 
   For `radeon` cards the amount of video memory and how much is in use come from two kernel
   ioctls on the card's render node (`/dev/dri/renderD*`), so being in the `video` or `render` group

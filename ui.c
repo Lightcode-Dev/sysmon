@@ -485,6 +485,10 @@ static int panel_gpu(const struct SystemStatus *st, int index, int row, int col,
     else strcpy(prefix, "GPU  ");
     if (g->temp >= 0) sprintf(right, "%dC", g->temp);
     maxn = w - 7 - (g->temp >= 0 ? (int)strlen(right) : -2) - (int)strlen(prefix);
+    if (maxn < (int)strlen(name)) {               /* too long: drop the "GPU  " prefix before cutting the name */
+        prefix[0] = '\0';
+        maxn = w - 7 - (g->temp >= 0 ? (int)strlen(right) : -2);
+    }
     if (maxn < 0) maxn = 0;
     sprintf(title, "%s%.*s", prefix, maxn, name);
     box(row, col, w, 6, title, g->temp >= 0 ? right : NULL, g->temp >= 0 ? gpu_temp_col(g->temp) : NULL);
@@ -498,7 +502,7 @@ static int panel_gpu(const struct SystemStatus *st, int index, int row, int col,
 
     /* Load bar. n/a with a hint means the card has a load reading that we may not open. */
     if (g->util_pct >= 0) {
-        put(row + 1, col + 2, C_LABEL "Util " C_RESET);
+        put(row + 1, col + 2, C_LABEL "%s" C_RESET, g->util_est ? "Util~" : "Util ");
         bar(row + 1, col + 7, bw, (float)g->util_pct);
         put(row + 1, col + 7 + bw + 1, "%s%5.1f%%" C_RESET, pct_col((float)g->util_pct), (float)g->util_pct);
     } else if (g->util_hint) {
@@ -521,6 +525,9 @@ static int panel_gpu(const struct SystemStatus *st, int index, int row, int col,
         put(row + 2, col + 2, C_LABEL "VRAM  n/a" C_RESET);
         put(row + 3, col + 2, C_LABEL "Mem  " C_VALUE "%s" C_LABEL " (size only)" C_RESET, total);
         off = 2 + 5 + (int)strlen(total) + 12;
+    } else if (g->shared_mem) {
+        put(row + 2, col + 2, C_LABEL "VRAM  none: shares main memory" C_RESET);
+        off = 2;
     } else {
         put(row + 2, col + 2, C_LABEL "VRAM  n/a" C_RESET);
         off = 2;

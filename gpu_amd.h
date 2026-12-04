@@ -25,17 +25,7 @@
    The first call looks at /sys/class/drm; later calls only re-read the values. */
 int amd_scan(struct GpuInfo *out, int max);
 
-/* The NVIDIA cards that use the proprietary driver, found through sysfs only: fills out[0..]
-   (at most max entries), returns how many there are, and sets *asleep to how many of them are
-   powered down to save energy (their entries have asleep set). Used so that NVML is not called
-   for a card that is asleep, which would wake it. */
-int nvidia_sleep_check(struct GpuInfo *out, int max, int *asleep);
-
 /* Release the register mapping and the device files. Safe to call at any time. */
 void amd_shutdown(void);
-
-/* For tests only: every absolute path (/sys/..., /usr/share/...) gets this text put in front,
-   so a made-up directory tree can stand in for a real machine. Call before the first amd_scan. */
-void amd_set_root(const char *root);
 
 #endif

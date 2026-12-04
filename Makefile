@@ -2,7 +2,7 @@ CC = gcc
 CFLAGS ?= -O2
 WARN = -Wall -Wextra -pedantic -ansi
 PREFIX ?= /usr/local
-OBJS = main.o sysmon.o proc.o config.o ui.o gpu.o gpu_amd.o history.o
+OBJS = main.o sysmon.o proc.o config.o ui.o gpu.o gpu_sysfs.o gpu_amd.o gpu_intel.o history.o
 
 .PHONY: clean install uninstall
 
@@ -31,8 +31,10 @@ sysmon: $(OBJS)
 
 main.o: main.c sysmon.h gpu.h proc.h config.h ui.h history.h
 sysmon.o: sysmon.c sysmon.h gpu.h
-gpu.o: gpu.c gpu.h gpu_amd.h
-gpu_amd.o: gpu_amd.c gpu_amd.h gpu_amd_ids.h gpu.h
+gpu.o: gpu.c gpu.h gpu_amd.h gpu_intel.h gpu_sysfs.h
+gpu_sysfs.o: gpu_sysfs.c gpu_sysfs.h gpu.h
+gpu_amd.o: gpu_amd.c gpu_amd.h gpu_amd_ids.h gpu_sysfs.h gpu.h
+gpu_intel.o: gpu_intel.c gpu_intel.h gpu_sysfs.h gpu.h
 history.o: history.c history.h sysmon.h
 proc.o: proc.c proc.h sysmon.h
 config.o: config.c config.h proc.h
