@@ -67,6 +67,7 @@ struct UiState {
     int anchor_row;        /* screen row of the picked process last frame; kept fixed while the list re-sorts */
     int paused;            /* 1 = stop collecting new samples */
     int history;           /* 1 = show the History graphs instead of the dashboard (key h) */
+    int hist_page;         /* in the History view: 0 = system graphs, 1 = one graph per CPU core (key c) */
     struct History hist;   /* the last HIST_LEN samples that the graphs draw */
     int scroll;            /* first visible row of the process table */
     int page_rows;         /* rows the table showed last frame (for Page Up/Down) */

@@ -64,16 +64,21 @@ to a two-column layout that leaves more room).
 | `z`                    | pause or resume updates (look around without the list moving) |
 | `T`                    | cycle the color theme                               |
 | `h`                    | show or hide the History graphs (`h` or Esc goes back) |
+| `c`                    | in the History view: switch between the system graphs and one graph per CPU core |
 | `q`                    | quit (closes the popup first if it is open)         |
 
-History (`h`): the last 10 minutes of CPU usage, memory in use, download and upload speed, and
-(with a GPU) GPU load and video memory, one graph per value, newest on the right. It takes
-the whole screen, so the process table is hidden until you press `h` or Esc again; `z`, `T` and `q`
-still work there. Percent graphs fade from green (low) to red (high) by height; the network graphs
-rescale to the busiest moment in view, and each graph also shows its current, maximum and average
-value. Network speed is the sum of the interfaces the Network panel lists, so traffic that crosses
-two of them (a card and a bridge on top of it) counts twice: hide the extra one with `hide_ifaces`.
-Samples are only recorded while sysmon runs and is not paused, so the graphs start empty.
+History (`h`): the last 10 minutes of CPU usage, memory in use, download and upload speed, disk
+read and write speed, and (with a GPU) GPU load and video memory, one graph per value, newest on
+the right. It takes the whole screen, so the process table is hidden until you press `h` or Esc
+again; `z`, `T` and `q` still work there. Press `c` for a second page with one graph per CPU core
+(a machine with more cores than the screen has rows shows the first ones and says how many more).
+Percent graphs fade from green (low) to red (high) by height; the network and disk graphs rescale
+to the busiest moment in view, and each graph also shows its current, maximum and average value.
+Network speed is the sum of the interfaces the Network panel lists, so traffic that crosses two of
+them (a card and a bridge on top of it) counts twice: hide the extra one with `hide_ifaces`. Disk
+speed is the sum of the physical disks; LVM (`dm-*`), software RAID (`md*`) and network block
+devices are left out because they repeat the traffic of the disks underneath. Samples are only
+recorded while sysmon runs and is not paused, so the graphs start empty.
 
 Mouse: click a row to select it, click the selected row again for details, click a
 column header to sort by it, scroll the wheel to move. A click anywhere closes the
@@ -168,8 +173,9 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
   Those oldest chips have no sensors and the kernel offers no way to read their registers, so
   sysmon maps the card's register file (`/sys/bus/pci/devices/<card>/resource2`) and looks at the
   "graphics engine busy" bit of the `RBBM_STATUS` register about 100 times in a quick burst each
-  second; the share of busy looks is the load. Reading that file needs root, so without it the
-  panel says "Util n/a (no permission)". Run sysmon with `sudo` to try it, or give a group read access
+  second; the share of busy looks is the load, averaged over the last four seconds so that it does
+  not jump about. Reading that file needs root, so without it the panel says "Util n/a (no
+  permission)". Run sysmon with `sudo` to try it, or give a group read access
   with a udev rule such as (put it in `/etc/udev/rules.d/99-gpu-regs.rules`):
 
       SUBSYSTEM=="pci", ATTR{vendor}=="0x1002", ATTR{class}=="0x03*", RUN+="/bin/sh -c 'chgrp video /sys%p/resource2; chmod 640 /sys%p/resource2'"
@@ -180,7 +186,8 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
 
   - With permission to open the driver's `perf` counters (root, `CAP_PERFMON`, or
     `kernel.perf_event_paranoid` at 0 or lower) on `i915`, it is the busiest engine's busy time
-    (render, copy, video, video enhance): the same numbers `intel_gpu_top` shows. Most
+    (render, copy, video, video enhance): the same numbers `intel_gpu_top` shows, and the panel
+    lists each engine's own share, busiest first, on the line below the memory row. Most
     distributions allow this for root only. A way to give a program the permission without
     running it as root is `sudo setcap cap_perfmon+ep /usr/bin/sysmon`; I have not tried that.
   - Without it, and always on `xe`, the load is an estimate: the kernel counts how long the GPU

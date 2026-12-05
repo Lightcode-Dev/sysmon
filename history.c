@@ -15,10 +15,20 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/\>.
  */
+#include <string.h>
 #include "history.h"
 
+/* Which disks count towards the total. LVM, software RAID and network block devices repeat the
+   traffic of the disks underneath them, so adding them would count everything twice. */
+static int counts_for_total(const char *name) {
+    if (strncmp(name, "dm-", 3) == 0) return 0;
+    if (strncmp(name, "md", 2) == 0 && name[2] >= '0' && name[2] <= '9') return 0;
+    if (strncmp(name, "nbd", 3) == 0) return 0;
+    return 1;
+}
+
 void history_push(struct History *h, const struct SystemStatus *st) {
-    float cpu, mem, down, up, gpu, vram;
+    float cpu, mem, down, up, gpu, vram, dread, dwrite, pct;
     int i;
 
     cpu = st->cpu_usage_pct;
@@ -35,6 +45,14 @@ void history_push(struct History *h, const struct SystemStatus *st) {
         up += st->ifaces[i].tx_rate;
     }
 
+    dread = 0.0f;
+    dwrite = 0.0f;
+    for (i = 0; i < st->num_diskio; i++) {
+        if (!counts_for_total(st->diskio[i].name)) continue;
+        dread += st->diskio[i].read_rate;
+        dwrite += st->diskio[i].write_rate;
+    }
+
     gpu = 0.0f;
     vram = 0.0f;
     if (st->gpu.available && st->gpu.count > 0) {
@@ -49,8 +67,17 @@ void history_push(struct History *h, const struct SystemStatus *st) {
     h->v[HS_MEM][h->head] = mem;
     h->v[HS_NET_DOWN][h->head] = down;
     h->v[HS_NET_UP][h->head] = up;
+    h->v[HS_DISK_R][h->head] = dread;
+    h->v[HS_DISK_W][h->head] = dwrite;
     h->v[HS_GPU][h->head] = gpu;
     h->v[HS_VRAM][h->head] = vram;
+    h->ncores = (st->num_cores < MAX_CORES) ? st->num_cores : MAX_CORES;
+    for (i = 0; i < h->ncores; i++) {
+        pct = st->core_usage_pct[i];
+        if (pct < 0.0f) pct = 0.0f;
+        if (pct > 100.0f) pct = 100.0f;
+        h->core[i][h->head] = (unsigned char)(pct + 0.5f);
+    }
     h->head = (h->head + 1) % HIST_LEN;
     if (h->count < HIST_LEN) h->count++;
 }
@@ -61,4 +88,12 @@ float history_get(const struct History *h, int series, int age) {
     if (age < 0 || age >= h->count) return 0.0f;
     idx = (h->head - 1 - age + 2 * HIST_LEN) % HIST_LEN;     /* the + keeps the result positive */
     return h->v[series][idx];
+}
+
+float history_core_get(const struct History *h, int core, int age) {
+    int idx;
+
+    if (core < 0 || core >= h->ncores || age < 0 || age >= h->count) return 0.0f;
+    idx = (h->head - 1 - age + 2 * HIST_LEN) % HIST_LEN;
+    return (float)h->core[core][idx];
 }

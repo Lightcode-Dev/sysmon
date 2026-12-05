@@ -20,6 +20,8 @@
 
 #define MAX_GPUS 4             /* upper limit of GPUs we show */
 
+#define GPU_ENGINES 6          /* most per-engine load figures one GPU can carry */
+
 /* One GPU (NVIDIA through NVML, AMD and Intel through sysfs). Any value the driver would not give us is -1 (or 0 for clocks),
    and the screen shows "n/a" for it. */
 struct GpuInfo {
@@ -39,6 +41,9 @@ struct GpuInfo {
     int fan_pct;               /* fan speed, 0-100 */
     int clock_mhz;             /* graphics clock, 0 if unknown */
     int mem_clock_mhz;         /* memory clock, 0 if unknown */
+    int eng_n;                 /* how many per-engine load figures follow (0 = none known) */
+    char eng_name[GPU_ENGINES][8];   /* "Render", "Video", ... */
+    int eng_pct[GPU_ENGINES];  /* the busy share of each engine, 0-100 */
 };
 
 struct GpuStatus {

@@ -80,7 +80,9 @@ struct IntelDev {
     int pmu_tried;                 /* we looked for the perf counters */
     int pmu_n;                     /* how many engine counters are open */
     int pmu_fd[PMU_ENGINES];
+    int pmu_eng[PMU_ENGINES];      /* which engine (index into the label list) each counter is */
     double pmu_prev[PMU_ENGINES];  /* busy time (ns) at the previous reading */
+    int pmu_last[PMU_ENGINES];     /* each engine's busy share at the latest reading, -1 if unknown */
     double pmu_prev_time;
     int pmu_have_prev;
 };
@@ -174,6 +176,10 @@ static void intel_discover(void) {
    any other card is "i915_" plus its PCI address with the colons turned into underscores. Each
    event's number is written in sysfs as "config=0x...". Any failure (no permission, no such
    counter) just leaves fewer counters, and with none we fall back to the sleep-state estimate. */
+static const char *const engine_label[PMU_ENGINES] = {
+    "Render", "Blitter", "Video", "Video 2", "VidEnh", "Compute"
+};
+
 static void pmu_open(struct IntelDev *a) {
     static const char *const engines[PMU_ENGINES] = {
         "rcs0-busy", "bcs0-busy", "vcs0-busy", "vcs1-busy", "vecs0-busy", "ccs0-busy"
@@ -207,7 +213,12 @@ static void pmu_open(struct IntelDev *a) {
         attr.config = (perf_u64)config;
         /* system-wide (pid -1) on CPU 0, no group, close on exec (the flag value 8) */
         fd = (int)syscall(SYS_perf_event_open, &attr, -1, 0, -1, 8UL);
-        if (fd >= 0) a->pmu_fd[a->pmu_n++] = fd;
+        if (fd >= 0) {
+            a->pmu_fd[a->pmu_n] = fd;
+            a->pmu_eng[a->pmu_n] = e;
+            a->pmu_last[a->pmu_n] = -1;
+            a->pmu_n++;
+        }
     }
 }
 
@@ -224,8 +235,11 @@ static int pmu_busy_pct(struct IntelDev *a) {
     for (i = 0; i < a->pmu_n; i++) {
         if (read(a->pmu_fd[i], &v, sizeof(v)) != (ssize_t)sizeof(v)) continue;   /* the count of busy nanoseconds */
         ok = 1;
+        a->pmu_last[i] = -1;
         if (a->pmu_have_prev && t > a->pmu_prev_time && (double)v >= a->pmu_prev[i]) {
             pct = ((double)v - a->pmu_prev[i]) / 1000000.0 / (t - a->pmu_prev_time) * 100.0;
+            if (pct > 100.0) pct = 100.0;
+            a->pmu_last[i] = (int)(pct + 0.5);
             if (pct > best) best = pct;
         }
         a->pmu_prev[i] = (double)v;
@@ -239,7 +253,7 @@ static int pmu_busy_pct(struct IntelDev *a) {
 
 static void read_one(struct IntelDev *a, struct GpuInfo *g) {
     double v, t, share;
-    int pct;
+    int pct, e;
 
     sys_blank_info(g, "Intel", a->name);
     g->shared_mem = a->integrated;
@@ -257,7 +271,15 @@ static void read_one(struct IntelDev *a, struct GpuInfo *g) {
     if (!a->pmu_tried) pmu_open(a);
     if (a->pmu_n > 0) {
         pct = pmu_busy_pct(a);                     /* exact: the busiest engine's busy time */
-        if (pct >= 0) g->util_pct = pct;
+        if (pct >= 0) {
+            g->util_pct = pct;
+            for (e = 0; e < a->pmu_n; e++) {         /* and each engine's own share, for the panel */
+                if (a->pmu_last[e] < 0) continue;
+                snprintf(g->eng_name[g->eng_n], sizeof(g->eng_name[0]), "%s", engine_label[a->pmu_eng[e]]);
+                g->eng_pct[g->eng_n] = a->pmu_last[e];
+                g->eng_n++;
+            }
+        }
     } else if (a->res_path[0] != '\0' && sys_read_double(a->res_path, &v)) {
         g->util_est = 1;                           /* an estimate from the sleep state */
         t = now_ms();

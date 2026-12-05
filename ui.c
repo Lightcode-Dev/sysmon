@@ -536,6 +536,26 @@ static int panel_gpu(const struct SystemStatus *st, int index, int row, int col,
         put(row + 3, col + off + 3, C_LABEL "Fan " C_VALUE "%d%%" C_RESET, g->fan_pct);
     }
 
+    /* Per-engine load (Intel) goes on the row that shows memory for other cards: busiest engine
+       first, and as many as fit in the box */
+    if (g->eng_n > 0 && !(g->mem_total_gb > 0.0f)) {
+        int order[GPU_ENGINES], e, f, tmp, used_w, item_w;
+
+        for (e = 0; e < g->eng_n; e++) order[e] = e;
+        for (e = 1; e < g->eng_n; e++) {                      /* insertion sort, busiest first */
+            tmp = order[e];
+            for (f = e; f > 0 && g->eng_pct[order[f - 1]] < g->eng_pct[tmp]; f--) order[f] = order[f - 1];
+            order[f] = tmp;
+        }
+        used_w = 0;
+        for (e = 0; e < g->eng_n; e++) {
+            item_w = (int)strlen(g->eng_name[order[e]]) + 1 + (g->eng_pct[order[e]] >= 100 ? 3 : g->eng_pct[order[e]] >= 10 ? 2 : 1) + 1;
+            if (used_w + item_w > iw) break;
+            put(row + 3, col + 2 + used_w, C_LABEL "%s " C_VALUE "%d%%" C_RESET, g->eng_name[order[e]], g->eng_pct[order[e]]);
+            used_w += item_w + 2;
+        }
+    }
+
     /* Power and clocks on the last line; whatever the driver left out is skipped. The plain text
        is built first only to measure it, so the next item knows where to start. */
     off = 2;
@@ -564,7 +584,8 @@ static int gpu_room(int row_a, int row_b) {
     return g_limit - r + 1 >= 8;
 }
 
-#define HIST_LABEL_W 21        /* columns left of each graph for its name and numbers */
+#define HIST_LABEL_W 23        /* columns left of each graph for its name and numbers */
+#define HIST_CORE_LABEL_W 11   /* the same on the per-core page: "C11  100.0%" */
 
 /* The eight block characters, from one eighth of a cell up to a full cell */
 static const char *const BLOCKS[9] = {
@@ -588,7 +609,7 @@ static void hist_graph(const struct History *h, int s, int row, int col, int gw,
             age = gw - 1 - x;                        /* the right-most column is the newest */
             cell = 0;
             if (age < h->count) {
-                v = history_get(h, s, age) / scale;
+                v = ((s >= HS_COUNT) ? history_core_get(h, s - HS_COUNT, age) : history_get(h, s, age)) / scale;
                 if (v < 0.0f) v = 0.0f;
                 if (v > 1.0f) v = 1.0f;
                 lvl = (int)(v * (float)(gh * 8) + 0.5f);
@@ -624,7 +645,7 @@ static void hist_graph(const struct History *h, int s, int row, int col, int gw,
 
 /* The History view: one graph per value, as tall as the terminal allows (up to 4 rows each). */
 static void panel_history(const struct History *h, int row, int col, int w, int avail) {
-    static const char *const names[HS_COUNT] = {"CPU", "Memory", "Download", "Upload", "GPU", "VRAM"};
+    static const char *const names[HS_COUNT] = {"CPU", "Memory", "Download", "Upload", "Disk read", "Disk write", "GPU", "VRAM"};
     int inner, nser, gh, gw, shown, sec, i, k, ry, is_net;
     float cur, mx, sum, v, scale;
     char cur_s[24], max_s[24], avg_s[24], right[24];
@@ -653,7 +674,7 @@ static void panel_history(const struct History *h, int row, int col, int w, int 
             sum += v;
         }
         cur = history_get(h, i, 0);
-        is_net = (i == HS_NET_DOWN || i == HS_NET_UP);
+        is_net = (i == HS_NET_DOWN || i == HS_NET_UP || i == HS_DISK_R || i == HS_DISK_W);   /* speeds, not percent */
         if (is_net) {
             scale = (mx < 1024.0f) ? 1024.0f : mx;   /* the scale follows the busiest moment shown */
             format_rate(cur_s, cur);
@@ -666,11 +687,46 @@ static void panel_history(const struct History *h, int row, int col, int w, int 
             sprintf(avg_s, "%.1f%%", shown > 0 ? sum / (float)shown : 0.0f);
         }
         ry = row + 1 + i * gh;
-        put(ry, col + 2, C_LABEL "%-9s" C_VALUE "%s" C_RESET, names[i], cur_s);
-        if (gh >= 2) put(ry + 1, col + 2, C_LABEL "max      " C_VALUE "%s" C_RESET, max_s);
-        if (gh >= 3) put(ry + 2, col + 2, C_LABEL "avg      " C_VALUE "%s" C_RESET, avg_s);
+        put(ry, col + 2, C_LABEL "%-11s" C_VALUE "%s" C_RESET, names[i], cur_s);
+        if (gh >= 2) put(ry + 1, col + 2, C_LABEL "max        " C_VALUE "%s" C_RESET, max_s);
+        if (gh >= 3) put(ry + 2, col + 2, C_LABEL "avg        " C_VALUE "%s" C_RESET, avg_s);
         hist_graph(h, i, ry, col + 2 + HIST_LABEL_W + 1, gw, gh, scale,
-                   is_net ? (i == HS_NET_DOWN ? C_DOWN : C_UP) : NULL);
+                   is_net ? ((i == HS_NET_DOWN || i == HS_DISK_R) ? C_DOWN : C_UP) : NULL);
+    }
+}
+
+/* The second History page: one graph per CPU core, one row each if the terminal is short, up to
+   three rows when there is room. With more cores than rows, the first ones are shown. */
+static void panel_history_cores(const struct History *h, const struct SystemStatus *st, int row, int col,
+                                int w, int avail) {
+    int inner, shown, gh, gw, samples, sec, i, ry, cpu_no;
+    float cur;
+    char right[48];
+
+    inner = avail - 2;
+    if (inner < 1) return;
+    if (h->count == 0 || h->ncores < 1) {
+        box(row, col, w, 3, "CPU cores", "waiting for data", C_VALUE);
+        return;
+    }
+    shown = (h->ncores > inner) ? inner : h->ncores;
+    gh = inner / shown;
+    if (gh > 3) gh = 3;
+    gw = w - 4 - HIST_CORE_LABEL_W - 1;
+    if (gw < 8) gw = 8;
+    samples = (h->count < gw) ? h->count : gw;
+    sec = samples * SAMPLE_INTERVAL_SEC;
+    if (sec >= 60) sprintf(right, "last %dm %02ds", sec / 60, sec % 60);
+    else sprintf(right, "last %ds", sec);
+    if (shown < h->ncores) sprintf(right + strlen(right), "  +%d more", h->ncores - shown);
+    box(row, col, w, 2 + shown * gh, "CPU cores", right, C_VALUE);
+
+    for (i = 0; i < shown; i++) {
+        ry = row + 1 + i * gh;
+        cur = history_core_get(h, i, 0);
+        cpu_no = (i < st->num_cores) ? st->core_cpu[i] : i;     /* the kernel's number for this CPU */
+        put(ry, col + 2, C_LABEL "C%-3d" C_VALUE "%5.1f%%" C_RESET, cpu_no, cur);
+        hist_graph(h, HS_COUNT + i, ry, col + 2 + HIST_CORE_LABEL_W + 1, gw, gh, 100.0f, NULL);
     }
 }
 
@@ -1106,6 +1162,9 @@ int ui_handle_key(struct UiState *ui, struct ProcList *pl, int key) {
         case 'h': case UIKEY_ESC:
             ui->history = 0;
             break;
+        case 'c':
+            ui->hist_page = !ui->hist_page;      /* system graphs <-> one graph per core */
+            break;
         case 'z':
             ui->paused = !ui->paused;
             break;
@@ -1273,7 +1332,7 @@ static void draw_footer(const struct UiState *ui) {
         put(g_rows, 1, C_WARN "%.*s" C_RESET, g_cols - 1, ui->msg);
     } else if (ui->history) {
         put(g_rows, 1, C_LABEL "%.*s" C_RESET, g_cols - 1,
-            "h or Esc back to the dashboard  q quit  z pause  T theme");
+            "h or Esc back to the dashboard  c cores / system  q quit  z pause  T theme");
     } else {
         put(g_rows, 1, C_LABEL "%.*s" C_RESET, g_cols - 1,
             "q quit  j/k move  Enter details  c m p u n o sort  r reverse  t tree  Space fold  / filter  x kill  z pause  T theme  h history");
@@ -1350,7 +1409,8 @@ void draw_dashboard(const struct SystemStatus *st, struct UiState *ui,
     /* The History view takes the whole screen below the header */
     if (ui->history) {
         ui->tbl_rows = 0;
-        panel_history(&ui->hist, 2, 1, g_cols, g_limit - 2 + 1);
+        if (ui->hist_page) panel_history_cores(&ui->hist, st, 2, 1, g_cols, g_limit - 2 + 1);
+        else panel_history(&ui->hist, 2, 1, g_cols, g_limit - 2 + 1);
         draw_footer(ui);
         pr(C_RESET "\033[?2026l");
         fflush(stdout);

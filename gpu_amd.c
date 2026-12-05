@@ -57,6 +57,7 @@
 #define STATUS_BUSY 0x80000000u    /* bit 31: RBBM_ACTIVE / GUI_ACTIVE */
 #define BUSY_LOOKS 100             /* how many times we look per update ... */
 #define BUSY_GAP_NS 200000L        /* ... with this pause between looks: the burst takes about 25 ms */
+#define BUSY_SMOOTH 4              /* ... and the load shown is the average of this many seconds' bursts */
 
 /* The DRM "info" ioctl of the radeon driver (include/uapi/drm/radeon_drm.h), declared here so
    we need no libdrm. request 0x24 means "read the register whose offset is stored in *value". */
@@ -91,6 +92,9 @@ struct AmdDev {
     int fd;                        /* DRM node (BUSY_IOCTL), -1 if none */
     double aperture;               /* size of BAR 0 in bytes (the video memory window) */
     double vram_total;             /* real video memory in bytes, from the ioctl (0 if unknown) */
+    int smooth[BUSY_SMOOTH];       /* the last few bursts' results, for averaging */
+    int smooth_n;                  /* how many of them are filled in */
+    int smooth_i;                  /* where the next one goes */
 };
 
 static struct AmdDev g_amd[MAX_GPUS];
@@ -307,6 +311,19 @@ static int sample_busy(struct AmdDev *a) {
     return (busy * 100 + BUSY_LOOKS / 2) / BUSY_LOOKS;
 }
 
+/* One burst of 100 looks is a noisy measure (a few percent of a second), so the load shown is the
+   average of the last few bursts. It lags a little behind a sudden change, but stops jumping. */
+static int smooth_add(struct AmdDev *a, int pct) {
+    int i, sum;
+
+    a->smooth[a->smooth_i] = pct;
+    a->smooth_i = (a->smooth_i + 1) % BUSY_SMOOTH;
+    if (a->smooth_n < BUSY_SMOOTH) a->smooth_n++;
+    sum = 0;
+    for (i = 0; i < a->smooth_n; i++) sum += a->smooth[i];
+    return (sum + a->smooth_n / 2) / a->smooth_n;
+}
+
 static void read_one(struct AmdDev *a, struct GpuInfo *g) {
     char path[260];
     double v;
@@ -318,6 +335,7 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
        reading most of its files would do that. Its power state can be read safely. */
     if (sys_is_asleep(a->dir)) {
         g->asleep = 1;
+        a->smooth_n = 0;
         return;
     }
 
@@ -326,7 +344,8 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
         if (sys_read_double(path, &v)) g->util_pct = (int)v;
     } else if (a->busy_mode == BUSY_MMIO || a->busy_mode == BUSY_IOCTL) {
         pct = sample_busy(a);
-        if (pct >= 0) g->util_pct = pct;
+        if (pct >= 0) g->util_pct = smooth_add(a, pct);
+        else a->smooth_n = 0;
     } else if (a->no_permission) {
         g->util_hint = 1;
     }
