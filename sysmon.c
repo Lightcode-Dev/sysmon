@@ -17,6 +17,7 @@
  */
 #define _POSIX_C_SOURCE 200809L   /* must come before any #include: enables statvfs/snprintf/access under -ansi */
 #include <stdio.h>
+#include <dirent.h>
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
@@ -185,6 +186,15 @@ static void read_disk_space(struct SystemStatus *status) {
 
 /* defined further down, next to the other sensor code */
 static int nvme_temp_for(const char *disk);
+static int sata_temp_for(const char *disk);
+
+static int drive_temp_for(const char *disk) {
+    int temp;
+
+    temp = nvme_temp_for(disk);
+    if (temp >= 0) return temp;
+    return sata_temp_for(disk);
+}
 
 /* Read/write speed of each physical disk, from /proc/diskstats.
    Line: "<major> <minor> <name> <reads> <merged> <sectors read> <ms> <writes>
@@ -249,7 +259,7 @@ static void read_disk_io(struct SystemStatus *status) {
     status->num_diskio = j;
 
     for (i = 0; i < status->num_diskio; i++) {
-        status->diskio[i].temp = nvme_temp_for(status->diskio[i].name);
+        status->diskio[i].temp = drive_temp_for(status->diskio[i].name);
     }
 }
 
@@ -389,6 +399,64 @@ static int read_link_state(const char *name) {
     }
     fclose(f);
     return r;
+}
+
+/* ---------- SATA/SCSI drive temperature ---------- */
+
+#ifndef BLOCK_SYS_DIR
+#define BLOCK_SYS_DIR "/sys/class/block"
+#endif
+
+/* The drivetemp hwmon device belongs to the disk's SCSI device.
+   Use that relationship rather than guessing from hwmon numbers. */
+static int sata_temp_for(const char *disk) {
+    char base[256], path[512], name[32];
+    DIR *dir;
+    struct dirent *entry;
+    FILE *f;
+    int milli, temp;
+
+    if (strncmp(disk, "sd", 2) != 0) return -1;
+
+    snprintf(base, sizeof(base),
+             BLOCK_SYS_DIR "/%s/device/hwmon", disk);
+
+    dir = opendir(base);
+    if (dir == NULL) return -1;
+
+    temp = -1;
+
+    while ((entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, "hwmon", 5) != 0) continue;
+
+        snprintf(path, sizeof(path), "%s/%.40s/name",
+                 base, entry->d_name);
+
+        f = fopen(path, "r");
+        if (f == NULL) continue;
+
+        if (fscanf(f, "%31s", name) != 1) name[0] = '\0';
+        fclose(f);
+
+        if (strcmp(name, "drivetemp") != 0) continue;
+
+        snprintf(path, sizeof(path), "%s/%.40s/temp1_input",
+                 base, entry->d_name);
+
+        f = fopen(path, "r");
+        if (f == NULL) continue;
+
+        if (fscanf(f, "%d", &milli) == 1 &&
+            milli >= 0 && milli <= 150000) {
+            temp = milli / 1000;
+        }
+
+        fclose(f);
+        if (temp >= 0) break;
+    }
+
+    closedir(dir);
+    return temp;
 }
 
 /* ---------- NVMe temperature ---------- */

@@ -50,7 +50,7 @@ struct DiskIO {
     char name[32];             /* e.g. "nvme0n1" or "sda" */
     Counter64 prev_read;   /* sector counters from the previous sample */
     Counter64 prev_write;
-    int temp;                  /* drive temperature in C (NVMe only), or -1 */
+    int temp;                  /* drive temperature in C (NVMe or drivetemp), or -1 */
     float read_rate;           /* bytes per second */
     float write_rate;
     int seen;
