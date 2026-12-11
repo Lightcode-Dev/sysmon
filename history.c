@@ -28,8 +28,9 @@ static int counts_for_total(const char *name) {
 }
 
 void history_push(struct History *h, const struct SystemStatus *st) {
-    float cpu, mem, down, up, gpu, vram, dread, dwrite, pct;
-    int i;
+    float cpu, mem, down, up, dread, dwrite, pct;
+    int i, j, slot, k;
+    const struct GpuInfo *g;
 
     cpu = st->cpu_usage_pct;
     mem = HIST_MISSING;
@@ -53,14 +54,51 @@ void history_push(struct History *h, const struct SystemStatus *st) {
         dwrite += st->diskio[i].write_rate;
     }
 
-    gpu = HIST_MISSING;
-    vram = HIST_MISSING;
-    if (st->gpu.available && st->gpu.count > 0) {
-        h->gpu_seen = 1;
-        if (st->gpu.dev[0].util_pct >= 0) gpu = (float)st->gpu.dev[0].util_pct;
-        if (st->gpu.dev[0].mem_total_gb > 0.0f && st->gpu.dev[0].mem_used_gb >= 0.0f) {
-            vram = st->gpu.dev[0].mem_used_gb / st->gpu.dev[0].mem_total_gb * 100.0f;
+    /* Missing by default, including disconnected GPUs. */
+    for (i = 0; i < MAX_GPUS; i++) {
+        h->gpu_v[i][0][h->head] = HIST_MISSING;
+        h->gpu_v[i][1][h->head] = HIST_MISSING;
+        h->gpu_asleep[i] = 0;
+    }
+
+    for (i = 0; st->gpu.available &&
+         i < st->gpu.count && i < MAX_GPUS; i++) {
+        g = &st->gpu.dev[i];
+        if (g->id[0] == '\0') continue;
+
+        slot = -1;
+        for (j = 0; j < h->gpu_seen; j++) {
+            if (strcmp(h->gpu_id[j], g->id) == 0) {
+                slot = j;
+                break;
+            }
         }
+
+        if (slot < 0) {
+            if (h->gpu_seen >= MAX_GPUS) continue;
+            slot = h->gpu_seen++;
+            strcpy(h->gpu_id[slot], g->id);
+
+            /* Earlier samples predate this GPU. */
+            for (k = 0; k < HIST_LEN; k++) {
+                h->gpu_v[slot][0][k] = HIST_MISSING;
+                h->gpu_v[slot][1][k] = HIST_MISSING;
+            }
+        }
+
+        strcpy(h->gpu_name[slot], g->name);
+        h->gpu_asleep[slot] = g->asleep;
+
+        if (g->asleep) continue;
+
+        if (g->util_pct >= 0)
+            h->gpu_v[slot][0][h->head] =
+                (float)g->util_pct;
+
+        if (g->mem_total_gb > 0.0f &&
+            g->mem_used_gb >= 0.0f)
+            h->gpu_v[slot][1][h->head] =
+                g->mem_used_gb / g->mem_total_gb * 100.0f;
     }
 
     h->v[HS_CPU][h->head] = cpu;
@@ -69,8 +107,6 @@ void history_push(struct History *h, const struct SystemStatus *st) {
     h->v[HS_NET_UP][h->head] = up;
     h->v[HS_DISK_R][h->head] = dread;
     h->v[HS_DISK_W][h->head] = dwrite;
-    h->v[HS_GPU][h->head] = gpu;
-    h->v[HS_VRAM][h->head] = vram;
     h->ncores = (st->num_cores < MAX_CORES) ? st->num_cores : MAX_CORES;
     for (i = 0; i < MAX_CORES; i++) {
         if (i >= h->ncores || st->core_usage_pct[i] < 0.0f) {
@@ -91,6 +127,12 @@ float history_get(const struct History *h, int series, int age) {
     if (series < 0 || series >= HS_COUNT ||
         age < 0 || age >= h->count) return HIST_MISSING;
     idx = (h->head - 1 - age + 2 * HIST_LEN) % HIST_LEN;     /* the + keeps the result positive */
+    if (series >= HS_GPU) {
+        if (h->gpu_selected < 0 ||
+            h->gpu_selected >= h->gpu_seen)
+            return HIST_MISSING;
+        return h->gpu_v[h->gpu_selected][series - HS_GPU][idx];
+    }
     return h->v[series][idx];
 }
 

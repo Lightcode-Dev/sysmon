@@ -86,6 +86,8 @@ struct AmdDev {
     int is_amdgpu;
     int is_radeon;
     int busy_mode;
+    int initialized;
+    unsigned long devid;
     int no_permission;             /* a load source exists but we may not open it */
     volatile unsigned char *mmio;  /* mapped register BAR (BUSY_MMIO) */
     size_t mmio_len;
@@ -214,11 +216,32 @@ static double read_vram_used(struct AmdDev *a) {
     return (double)used;
 }
 
+static void amd_initialize(struct AmdDev *a) {
+    char path[260];
+    struct stat st;
+
+    a->initialized = 1;
+    sys_find_hwmon(a->dir, a->hwmon, sizeof(a->hwmon));
+
+    sys_join(path, sizeof(path), a->dir, "gpu_busy_percent");
+    if (access(path, R_OK) == 0) {
+        a->busy_mode = BUSY_SYSFS;
+    } else if (a->is_radeon) {
+        open_drm(a, !is_legacy_radeon(a->devid));
+        if (is_legacy_radeon(a->devid)) open_mmio(a);
+        else if (a->fd >= 0) a->busy_mode = BUSY_IOCTL;
+        if (a->fd >= 0) read_vram_total(a);
+    }
+
+    sys_join(path, sizeof(path), a->dir, "resource0");
+    if (!a->is_amdgpu && stat(path, &st) == 0)
+        a->aperture = (double)st.st_size;
+}
+
 static void amd_discover(void) {
     int card;
     char path[260], link[160], *base;
     unsigned long vendor, devid, rev;
-    struct stat st;
     struct AmdDev *a;
     ssize_t len;
 
@@ -252,22 +275,7 @@ static void amd_discover(void) {
             sprintf(a->name, "AMD GPU %04lx", devid);
         }
 
-        sys_find_hwmon(a->dir, a->hwmon, sizeof(a->hwmon));
-
-        /* Choose where the load comes from */
-        sys_join(path, sizeof(path), a->dir, "gpu_busy_percent");
-        if (access(path, R_OK) == 0) {
-            a->busy_mode = BUSY_SYSFS;
-        } else if (a->is_radeon) {
-            open_drm(a, !is_legacy_radeon(devid));       /* memory for every age; load for R600 and newer */
-            if (is_legacy_radeon(devid)) open_mmio(a);
-            else if (a->fd >= 0) a->busy_mode = BUSY_IOCTL;
-            if (a->fd >= 0) read_vram_total(a);
-        }
-
-        /* The size of BAR 0 is the window onto video memory (for an IGP, the memory set aside for it) */
-        sys_join(path, sizeof(path), a->dir, "resource0");
-        if (!a->is_amdgpu && stat(path, &st) == 0) a->aperture = (double)st.st_size;
+        a->devid = devid;
 
         g_amd_n++;
     }
@@ -330,14 +338,33 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
     int pct;
 
     sys_blank_info(g, "AMD", a->name);
+    {
+        char link[512];
+        char *base;
+        ssize_t len;
+
+        len = readlink(a->dir, link, sizeof(link) - 1);
+        if (len > 0) {
+            link[len] = '\0';
+            base = strrchr(link, '/');
+            snprintf(g->id, sizeof(g->id), "%.31s",
+                     base != NULL ? base + 1 : link);
+        } else {
+            snprintf(g->id, sizeof(g->id), "amd-%d",
+                     (int)(a - g_amd));
+        }
+    }
 
     /* A card that is powered down to save energy (a laptop's second GPU) must not be woken by us:
        reading most of its files would do that. Its power state can be read safely. */
     if (sys_is_asleep(a->dir)) {
         g->asleep = 1;
         a->smooth_n = 0;
+        a->smooth_i = 0;
         return;
     }
+
+    if (!a->initialized) amd_initialize(a);
 
     if (a->busy_mode == BUSY_SYSFS) {
         sys_join(path, sizeof(path), a->dir, "gpu_busy_percent");
@@ -345,7 +372,10 @@ static void read_one(struct AmdDev *a, struct GpuInfo *g) {
     } else if (a->busy_mode == BUSY_MMIO || a->busy_mode == BUSY_IOCTL) {
         pct = sample_busy(a);
         if (pct >= 0) g->util_pct = smooth_add(a, pct);
-        else a->smooth_n = 0;
+        else {
+            a->smooth_n = 0;
+            a->smooth_i = 0;
+        }
     } else if (a->no_permission) {
         g->util_hint = 1;
     }

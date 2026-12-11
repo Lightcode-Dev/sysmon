@@ -28,6 +28,16 @@
    types NVML uses, copied from its documented layout, and look the functions up by name. */
 __extension__ typedef unsigned long long nvml_u64;   /* "long long" is not C90, hence __extension__ */
 
+struct nvml_pci {
+    char bus_id_legacy[16];
+    unsigned int domain, bus, device;
+    unsigned int pci_device_id, pci_subsystem_id;
+    char bus_id[32];
+};
+
+static int (*p_pci)(void *, struct nvml_pci *);
+static char g_id[MAX_GPUS][32];
+
 struct nvml_util { unsigned int gpu; unsigned int memory; };
 struct nvml_mem { nvml_u64 total; nvml_u64 free; nvml_u64 used; };   /* bytes */
 
@@ -74,6 +84,7 @@ static int gpu_open(void) {
     LOAD(p_count, "nvmlDeviceGetCount_v2");
     LOAD(p_handle, "nvmlDeviceGetHandleByIndex_v2");
     LOAD(p_name, "nvmlDeviceGetName");
+    LOAD(p_pci, "nvmlDeviceGetPciInfo_v3");
     LOAD(p_util, "nvmlDeviceGetUtilizationRates");
     LOAD(p_meminfo, "nvmlDeviceGetMemoryInfo");
     LOAD(p_temp, "nvmlDeviceGetTemperature");
@@ -112,6 +123,24 @@ static int gpu_open(void) {
         } else {
             strcpy(g_name[g_count], "GPU");
         }
+        {
+            struct nvml_pci pci;
+            unsigned int domain, bus, dev, func;
+
+            memset(&pci, 0, sizeof(pci));
+            snprintf(g_id[g_count], sizeof(g_id[0]),
+                     "nvidia-%u", i);
+
+            if (p_pci != NULL &&
+                p_pci(g_dev[g_count], &pci) == 0) {
+                pci.bus_id[31] = '\0';
+                if (sscanf(pci.bus_id, "%x:%x:%x.%x",
+                           &domain, &bus, &dev, &func) == 4)
+                    snprintf(g_id[g_count], sizeof(g_id[0]),
+                             "%04x:%02x:%02x.%x",
+                             domain, bus, dev, func);
+            }
+        }
         g_count++;
     }
     if (g_count == 0) {
@@ -142,6 +171,7 @@ static int nvml_update(struct GpuInfo *out, int max) {
         d = &out[i];
         memset(d, 0, sizeof(*d));
         strcpy(d->vendor, "NVIDIA");
+        strcpy(d->id, g_id[i]);
         strcpy(d->name, g_name[i]);
         if (strncmp(d->name, "NVIDIA ", 7) == 0) memmove(d->name, d->name + 7, strlen(d->name + 7) + 1);
         d->util_pct = -1;
@@ -182,13 +212,21 @@ void gpu_update(struct GpuStatus *status) {
 #endif
     /* On a laptop with hybrid graphics the NVIDIA card is usually powered down, and asking NVML
        about it would wake it up (and cost battery). So look at its power state in sysfs first: if
-       every NVIDIA card is asleep, show them as asleep and do not call NVML at all. */
+       any detected NVIDIA card is asleep, avoid NVML polling. */
     total = nvidia_sleep_check(sleepers, MAX_GPUS, &asleep);
-    if (total > 0 && asleep == total) {
+    if (total > 0 && asleep > 0) {
         memcpy(status->dev, sleepers, (size_t)total * sizeof(sleepers[0]));
         n = total;
     } else {
         n = nvml_update(status->dev, MAX_GPUS);
+        if (n == 0 && total > 0) {
+            memcpy(status->dev, sleepers,
+                   (size_t)total * sizeof(sleepers[0]));
+            n = total;
+        } else if (n == 1 && total == 1) {
+            /* One unambiguous PCI device, even on older NVML. */
+            strcpy(status->dev[0].id, sleepers[0].id);
+        }
     }
     n += amd_scan(status->dev + n, MAX_GPUS - n);
     n += intel_scan(status->dev + n, MAX_GPUS - n);

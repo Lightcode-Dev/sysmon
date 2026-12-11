@@ -31,16 +31,21 @@
 #define HS_NET_UP    3         /* upload, the same */
 #define HS_DISK_R    4         /* disk reads, bytes per second, summed over the physical disks */
 #define HS_DISK_W    5         /* disk writes, the same */
-#define HS_GPU       6         /* load of the first GPU, percent */
-#define HS_VRAM      7         /* video memory in use on the first GPU, percent */
+#define HS_GPU       6         /* load of the selected GPU, percent */
+#define HS_VRAM      7         /* video memory in use on the selected GPU, percent */
 #define HS_COUNT     8         /* (the two GPU series must stay last: the view drops them without a GPU) */
 
 /* One ring buffer per value. The newest sample is the one written last. */
 struct History {
-    float v[HS_COUNT][HIST_LEN];
+    float v[HS_GPU][HIST_LEN];
+    float gpu_v[MAX_GPUS][2][HIST_LEN];
+    char gpu_id[MAX_GPUS][32];
+    char gpu_name[MAX_GPUS][48];
+    int gpu_asleep[MAX_GPUS];
+    int gpu_selected;
     int head;                  /* where the next sample goes */
     int count;                 /* samples stored, at most HIST_LEN */
-    int gpu_seen;              /* 1 once a sample had a GPU: only then do the GPU graphs show */
+    int gpu_seen;              /* number of GPU identities retained, at most MAX_GPUS */
     unsigned char core[MAX_CORES][HIST_LEN];   /* usage of each CPU core, whole percent */
     int ncores;                /* how many cores have a history */
 };

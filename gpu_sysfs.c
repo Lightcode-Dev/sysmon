@@ -207,6 +207,8 @@ int nvidia_sleep_check(struct GpuInfo *out, int max, int *asleep) {
         if (!sys_read_hex(path, &devid)) devid = 0;
         if (!sys_pci_name(0x10deul, devid, name, sizeof(name))) strcpy(name, "NVIDIA GPU");
         sys_blank_info(&out[n], "NVIDIA", name);
+        snprintf(out[n].id, sizeof(out[n].id),
+                 "%.31s", e->d_name);
         sys_join(path, sizeof(path), dir, "power/runtime_status");
         if (sys_read_text(path, state, sizeof(state)) && strcmp(state, "suspended") == 0) {
             out[n].asleep = 1;

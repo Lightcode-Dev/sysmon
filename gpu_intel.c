@@ -77,6 +77,8 @@ struct IntelDev {
     double prev_res;               /* residency (ms) at the previous reading */
     double prev_time;              /* and the time (ms) of that reading */
     int is_xe;
+    char rc6_enable_path[260];
+    int rc6_checked;
     int pmu_tried;                 /* we looked for the perf counters */
     int pmu_n;                     /* how many engine counters are open */
     int pmu_fd[PMU_ENGINES];
@@ -108,7 +110,7 @@ static void first_readable(char *out, size_t n, const char *a, const char *b) {
 static void intel_discover(void) {
     int card;
     char cdir[200], path[260], alt[260], en_path[260], link[160], *base, *slot;
-    unsigned long vendor, devid, enabled;
+    unsigned long vendor, devid;
     ssize_t len;
     int is_xe;
     struct IntelDev *a;
@@ -163,9 +165,8 @@ static void intel_discover(void) {
             sys_join(path, sizeof(path), cdir, "gt/gt0/rc6_enable");
             sys_join(alt, sizeof(alt), cdir, "power/rc6_enable");
             first_readable(en_path, sizeof(en_path), path, alt);
-            if (a->res_path[0] != '\0' && en_path[0] != '\0' && sys_read_hex(en_path, &enabled) && enabled == 0) {
-                a->res_path[0] = '\0';
-            }
+            snprintf(a->rc6_enable_path,
+                     sizeof(a->rc6_enable_path), "%s", en_path);
         }
         sys_find_hwmon(a->dir, a->hwmon, sizeof(a->hwmon));
         g_intel_n++;
@@ -253,9 +254,15 @@ static int pmu_busy_pct(struct IntelDev *a) {
 
 static void read_one(struct IntelDev *a, struct GpuInfo *g) {
     double v, t, share;
+    unsigned long enabled;
     int pct, e;
 
     sys_blank_info(g, "Intel", a->name);
+    if (a->slot[0] != '\0')
+        snprintf(g->id, sizeof(g->id), "%s", a->slot);
+    else
+        snprintf(g->id, sizeof(g->id), "intel-%d",
+                 (int)(a - g_intel));
     g->shared_mem = a->integrated;
 
     /* Reading the counters would wake a GPU that is powered down */
@@ -267,6 +274,16 @@ static void read_one(struct IntelDev *a, struct GpuInfo *g) {
     }
 
     if (a->freq_path[0] != '\0' && sys_read_double(a->freq_path, &v)) g->clock_mhz = (int)(v + 0.5);
+
+    if (!a->rc6_checked) {
+        a->rc6_checked = 1;
+        if (a->res_path[0] != '\0' &&
+            a->rc6_enable_path[0] != '\0' &&
+            sys_read_hex(a->rc6_enable_path, &enabled) &&
+            enabled == 0) {
+            a->res_path[0] = '\0';
+        }
+    }
 
     if (!a->pmu_tried) pmu_open(a);
     if (a->pmu_n > 0) {

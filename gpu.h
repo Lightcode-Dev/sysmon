@@ -25,6 +25,7 @@
 /* One GPU (NVIDIA through NVML, AMD and Intel through sysfs). Any value the driver would not give us is -1 (or 0 for clocks),
    and the screen shows "n/a" for it. */
 struct GpuInfo {
+    char id[32]; /* stable device identity */
     char vendor[8];            /* "NVIDIA", "AMD" or "Intel" */
     char name[48];             /* e.g. "GeForce GTX 1660 Ti" */
     int asleep;                /* 1 = powered down to save energy: we did not wake it to read it */

@@ -656,7 +656,7 @@ static void panel_history(const struct History *h, int row, int col, int w, int 
     static const char *const names[HS_COUNT] = {"CPU", "Memory", "Download", "Upload", "Disk read", "Disk write", "GPU", "VRAM"};
     int inner, nser, gh, gw, shown, sec, i, k, ry, is_net, valid;
     float cur, mx, sum, v, scale;
-    char cur_s[24], max_s[24], avg_s[24], right[24];
+    char cur_s[24], max_s[24], avg_s[24], right[24], heading[112];
 
     inner = avail - 2;                               /* minus the box's top and bottom border */
     if (inner < 1) return;
@@ -671,7 +671,20 @@ static void panel_history(const struct History *h, int row, int col, int w, int 
     sec = shown * SAMPLE_INTERVAL_SEC;
     if (sec >= 60) sprintf(right, "last %dm %02ds", sec / 60, sec % 60);
     else sprintf(right, "last %ds", sec);
-    box(row, col, w, 2 + nser * gh, "History", right, C_VALUE);
+    if (h->gpu_seen > 0 &&
+        h->gpu_selected >= 0 &&
+        h->gpu_selected < h->gpu_seen) {
+        snprintf(heading, sizeof(heading),
+                 "History | GPU %d/%d: %.36s [%s]%s",
+                 h->gpu_selected + 1, h->gpu_seen,
+                 h->gpu_name[h->gpu_selected],
+                 h->gpu_id[h->gpu_selected],
+                 h->gpu_asleep[h->gpu_selected] ?
+                 " asleep" : "");
+    } else {
+        strcpy(heading, "History");
+    }
+    box(row, col, w, 2 + nser * gh, heading, right, C_VALUE);
 
     for (i = 0; i < nser; i++) {                     /* series number i is the i-th HS_* value */
         mx = 0.0f;
@@ -1182,7 +1195,15 @@ int ui_handle_key(struct UiState *ui, struct ProcList *pl, int key) {
             ui->history = 0;
             break;
         case 'c':
-            ui->hist_page = !ui->hist_page;      /* system graphs <-> one graph per core */
+            ui->hist_page = !ui->hist_page;
+            break;
+        case 'g':
+            if (ui->hist.gpu_seen > 0) {
+                ui->hist.gpu_selected =
+                    (ui->hist.gpu_selected + 1) %
+                    ui->hist.gpu_seen;
+                ui->hist_page = 0;
+            }
             break;
         case 'z':
             ui->paused = !ui->paused;
@@ -1351,7 +1372,7 @@ static void draw_footer(const struct UiState *ui) {
         put(g_rows, 1, C_WARN "%.*s" C_RESET, g_cols - 1, ui->msg);
     } else if (ui->history) {
         put(g_rows, 1, C_LABEL "%.*s" C_RESET, g_cols - 1,
-            "h or Esc back to the dashboard  c cores / system  q quit  z pause  T theme");
+            "h or Esc back to the dashboard  c cores / system  g GPU  q quit  z pause  T theme");
     } else {
         put(g_rows, 1, C_LABEL "%.*s" C_RESET, g_cols - 1,
             "q quit  j/k move  Enter details  c m p u n o sort  r reverse  t tree  Space fold  / filter  x kill  z pause  T theme  h history");
