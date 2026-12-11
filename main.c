@@ -68,13 +68,17 @@ static struct UiState ui;
 static struct termios saved_term;
 static int term_saved = 0;
 
-/* Milliseconds on a clock that never goes backwards */
-static long now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
+/* 64-bit monotonic timing, including on 32-bit systems. */
+__extension__ typedef long long TimeMs;
 
+static TimeMs now_ms(void) {
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+
+    return (TimeMs)ts.tv_sec * 1000L
+         + ts.tv_nsec / 1000000L;
+}
 /* By default the terminal waits for Enter and echoes what you type. Turn both
    off so single key presses reach us at once. ISIG stays on, so Ctrl+C still
    sends SIGINT. VMIN=0 and VTIME=0 make read() return immediately. */
@@ -219,7 +223,7 @@ int main(void) {
     struct Config cfg;
     struct timeval tv;
     fd_set rfds;
-    long next, remain;
+    TimeMs next, remain;
     int flags, stdin_open;
 
     install_handler(SIGINT, handle_signal);   /* Ctrl+C */
