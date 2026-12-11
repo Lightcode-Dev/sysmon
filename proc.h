@@ -18,6 +18,8 @@
 #ifndef PROC_H
 #define PROC_H
 
+#include "types.h"
+
 #ifndef MAX_PROCS
 #define MAX_PROCS 4096   /* processes beyond this many are ignored (override: make CFLAGS=-DMAX_PROCS=1024) */
 #endif
@@ -39,9 +41,9 @@ struct ProcInfo {
     char state;                /* R running, S sleeping, D disk wait, Z zombie, T stopped */
     int nice;
     int threads;
-    unsigned long starttime;   /* with the pid, identifies a process (pids get reused) */
-    unsigned long ticks;       /* CPU time used so far: user + system */
-    unsigned long prev_ticks;  /* the same, at the previous sample */
+    Counter64 starttime;   /* with the pid, identifies a process (pids get reused) */
+    Counter64 ticks;       /* CPU time used so far: user + system */
+    Counter64 prev_ticks;  /* the same, at the previous sample */
     unsigned long rss_kb;      /* resident memory in KB */
     float cpu_pct;             /* percent of ONE core, so a busy multi-threaded process can pass 100 */
     float mem_pct;
@@ -62,7 +64,7 @@ struct ProcList {
     struct ProcInfo buf[2][MAX_PROCS];  /* two buffers: this sample and the previous one */
     int cur;                            /* which buffer holds the latest sample */
     int count;                          /* processes in that buffer, sorted by pid */
-    unsigned long prev_total_ticks;
+    Counter64 prev_total_ticks;
     struct ProcInfo *view[MAX_PROCS];   /* what the table shows: filtered, then sorted */
     int view_count;
     int collapsed[MAX_COLLAPSED];       /* pids whose branch is folded in tree view */
@@ -70,7 +72,7 @@ struct ProcList {
 };
 
 /* Re-read /proc and work out each process's CPU% since the last call */
-void proc_update(struct ProcList *pl, int num_cores, unsigned long total_ticks, float ram_total_gb,
+void proc_update(struct ProcList *pl, int num_cores, Counter64 total_ticks, float ram_total_gb,
                  float dt);
 
 /* Rebuild pl->view from the latest sample. An empty filter shows everything.

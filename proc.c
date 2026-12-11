@@ -114,7 +114,7 @@ static int read_proc_stat(int pid, struct ProcInfo *p) {
     char *lp, *rp;
     FILE *f;
     struct stat sb;
-    unsigned long utime, stime, starttime;
+    Counter64 utime, stime, starttime;
     long nice, threads, rss;
     char state;
     int len, ppid;
@@ -145,8 +145,8 @@ static int read_proc_stat(int pid, struct ProcInfo *p) {
     /* After ") " the fields are numbered (see man 5 proc). Field 3 is the state;
        %*s skips a field. We want 4 ppid, 14 utime, 15 stime, 19 nice,
        20 num_threads, 22 starttime and 24 rss (in pages). */
-    if (sscanf(rp + 2,
-               "%c %d %*s %*s %*s %*s %*s %*s %*s %*s %*s %lu %lu %*s %*s %*s %ld %ld %*s %lu %*s %ld",
+    if (__extension__ sscanf(rp + 2,
+               "%c %d %*s %*s %*s %*s %*s %*s %*s %*s %*s %llu %llu %*s %*s %*s %ld %ld %*s %llu %*s %ld",
                &state, &ppid, &utime, &stime, &nice, &threads, &starttime, &rss) != 8) {
         return 0;
     }
@@ -203,13 +203,13 @@ static int cmp_pid(const void *a, const void *b) {
     return (x->pid > y->pid) - (x->pid < y->pid);
 }
 
-void proc_update(struct ProcList *pl, int num_cores, unsigned long total_ticks, float ram_total_gb,
+void proc_update(struct ProcList *pl, int num_cores, Counter64 total_ticks, float ram_total_gb,
                  float dt) {
     DIR *d;
     struct dirent *e;
     struct ProcInfo *old, *cur;
     int n, i, j, old_n;
-    unsigned long total_diff;
+    Counter64 total_diff;
     float ram_total_kb;
 
     old = pl->buf[pl->cur];
@@ -234,7 +234,9 @@ void proc_update(struct ProcList *pl, int num_cores, unsigned long total_ticks, 
     /* Pass 2: walk the two sorted lists together. For a process present in both
        we can compute CPU% from the change in ticks, and we reuse its command line
        instead of re-reading it every second. */
-    total_diff = total_ticks - pl->prev_total_ticks;
+    total_diff = (pl->prev_total_ticks != 0 &&
+                  total_ticks >= pl->prev_total_ticks)
+        ? total_ticks - pl->prev_total_ticks : 0;
     ram_total_kb = ram_total_gb * 1024.0f * 1024.0f;
     j = 0;
     for (i = 0; i < n; i++) {

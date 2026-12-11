@@ -19,6 +19,7 @@
 #define SYSMON_H
 
 #include "gpu.h"
+#include "types.h"
 
 #define MAX_CORES 64           /* upper limit of logical CPUs we track */
 #define MAX_IFACES 8           /* upper limit of network interfaces we track */
@@ -47,8 +48,8 @@ struct DiskUsage {
 
 struct DiskIO {
     char name[32];             /* e.g. "nvme0n1" or "sda" */
-    unsigned long prev_read;   /* sector counters from the previous sample */
-    unsigned long prev_write;
+    Counter64 prev_read;   /* sector counters from the previous sample */
+    Counter64 prev_write;
     int temp;                  /* drive temperature in C (NVMe only), or -1 */
     float read_rate;           /* bytes per second */
     float write_rate;
@@ -58,11 +59,11 @@ struct DiskIO {
 struct SystemStatus {
     int cpu_temp;
     int cpu_temp_valid;        /* 1 if a CPU temperature sensor was found and read */
-    unsigned long prev_idle;
-    unsigned long prev_total;
+    Counter64 prev_idle;
+    Counter64 prev_total;
     float cpu_usage_pct;       /* overall CPU usage */
     float dt;                  /* real seconds since the previous sample; every rate is divided by this */
-    unsigned long cpu_total_ticks;   /* all CPU time since boot, summed over every core (for per-process %) */
+    Counter64 cpu_total_ticks;   /* all CPU time since boot, summed over every core (for per-process %) */
 
     int num_cores;                          /* how many cores were read this tick */
     int core_cpu[MAX_CORES];                /* the kernel's CPU number of each slot (cpu0, cpu1, ...) */
@@ -71,8 +72,8 @@ struct SystemStatus {
     int core_freq_valid;                    /* 1 if at least one clock was read */
     int core_temp[MAX_CORES];               /* temperature of each core's physical core in C, or -1 */
     int core_temps_valid;                   /* 1 if at least one per-core temperature was read */
-    unsigned long core_prev_idle[MAX_CORES];   /* previous sample, per core */
-    unsigned long core_prev_total[MAX_CORES];
+    Counter64 core_prev_idle[MAX_CORES];   /* previous sample, per core */
+    Counter64 core_prev_total[MAX_CORES];
 
     int num_ifaces;
     struct NetIface ifaces[MAX_IFACES];

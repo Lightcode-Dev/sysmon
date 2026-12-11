@@ -82,8 +82,6 @@ static const char *find_cpu_temp_path(void) {
     return NULL;
 }
 
-/* Turn the 8 raw /proc/stat counters into "idle" and "total" tick counts.
-   Order of t[]: user nice system idle iowait irq softirq steal */
 /* Bytes moved between two readings of a network counter. A 32-bit kernel keeps these counters in
    32 bits, so they wrap back to 0 after 4 GB: if the old value fits in 32 bits and the new one is
    smaller, assume one wrap. Anything else that went down means the interface was reset: use 0. */
@@ -93,24 +91,33 @@ static double counter_delta(double now, double before) {
     return 0.0;
 }
 
-static void times_to_totals(const unsigned long t[8], unsigned long *idle_all,
-                            unsigned long *total) {
+/* Turn the 8 raw /proc/stat counters into "idle" and "total" tick counts.
+   Order of t[]: user nice system idle iowait irq softirq steal */
+static void times_to_totals(const Counter64 t[8], Counter64 *idle_all,
+                            Counter64 *total) {
     *idle_all = t[3] + t[4];                                  /* idle + iowait */
     *total = *idle_all + t[0] + t[1] + t[2] + t[5] + t[6] + t[7];
 }
 
 /* Usage % between the previous sample and this one. Updates the stored
    previous values. If no time has passed, keeps the old percentage. */
-static float cpu_percent(unsigned long idle, unsigned long total,
-                         unsigned long *prev_idle, unsigned long *prev_total,
+static float cpu_percent(Counter64 idle, Counter64 total,
+                         Counter64 *prev_idle, Counter64 *prev_total,
                          float old_pct) {
-    unsigned long total_diff, idle_diff;
+    Counter64 total_diff, idle_diff;
     float pct = old_pct;
 
-    total_diff = total - *prev_total;
-    idle_diff = idle - *prev_idle;
-    if (total_diff != 0) {
-        pct = (float)(total_diff - idle_diff) / (float)total_diff * 100.0f;
+    /* Establish a baseline and guard against counter resets. */
+    if (*prev_total != 0 &&
+        total >= *prev_total &&
+        idle >= *prev_idle) {
+        total_diff = total - *prev_total;
+        idle_diff = idle - *prev_idle;
+
+        if (total_diff != 0 && idle_diff <= total_diff) {
+            pct = (float)(total_diff - idle_diff)
+                / (float)total_diff * 100.0f;
+        }
     }
     *prev_total = total;
     *prev_idle = idle;
@@ -185,7 +192,7 @@ static int nvme_temp_for(const char *disk);
 static void read_disk_io(struct SystemStatus *status) {
     FILE *f;
     char line[256], name[32], path[64];
-    unsigned long rd, wr;
+    Counter64 rd, wr;
     int i, j;
 
     f = fopen("/proc/diskstats", "r");
@@ -198,7 +205,7 @@ static void read_disk_io(struct SystemStatus *status) {
     while (fgets(line, sizeof(line), f) != NULL) {
         /* %*s skips a field. Skip major, minor; read name; skip 2; read sectors
            read; skip 3; read sectors written. */
-        if (sscanf(line, "%*s %*s %31s %*s %*s %lu %*s %*s %*s %lu",
+        if (__extension__ sscanf(line, "%*s %*s %31s %*s %*s %llu %*s %*s %*s %llu",
                    name, &rd, &wr) != 3) continue;
 
         /* Virtual devices that are not real hardware */
@@ -502,8 +509,8 @@ void get_system_status(struct SystemStatus *status) {
     float raw_uptime;
     char buffer[256];
 
-    unsigned long t[8];
-    unsigned long idle_all, total;
+    Counter64 t[8];
+    Counter64 idle_all, total;
     int cores, cpu_id;
     char line[512], name[16];
     char *p, *colon;
@@ -522,7 +529,7 @@ void get_system_status(struct SystemStatus *status) {
 
             if (buffer[3] == ' ') {
                 /* Overall line: "cpu  ..." (note the space after "cpu") */
-                if (sscanf(buffer, "cpu %lu %lu %lu %lu %lu %lu %lu %lu",
+                if (__extension__ sscanf(buffer, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
                            &t[0], &t[1], &t[2], &t[3], &t[4], &t[5], &t[6], &t[7]) == 8) {
                     times_to_totals(t, &idle_all, &total);
                     status->cpu_total_ticks = total;
@@ -532,7 +539,7 @@ void get_system_status(struct SystemStatus *status) {
                 }
             } else if (cores < MAX_CORES) {
                 /* Core line: "cpu0 ...". %d reads the CPU number, kept for the temperature lookup */
-                if (sscanf(buffer, "cpu%d %lu %lu %lu %lu %lu %lu %lu %lu", &cpu_id,
+                if (__extension__ sscanf(buffer, "cpu%d %llu %llu %llu %llu %llu %llu %llu %llu", &cpu_id,
                            &t[0], &t[1], &t[2], &t[3], &t[4], &t[5], &t[6], &t[7]) == 9) {
                     status->core_cpu[cores] = cpu_id;
                     times_to_totals(t, &idle_all, &total);
