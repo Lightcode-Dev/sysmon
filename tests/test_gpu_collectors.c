@@ -47,7 +47,8 @@ static void cleanup(void)
     char command[256];
 
     snprintf(command, sizeof(command), "rm -rf -- %s", root);
-    (void)system(command);
+    if (system(command) != 0)
+        fprintf(stderr, "Warning: GPU fixture cleanup failed.\n");
 }
 
 static void directories(const char *relative)
