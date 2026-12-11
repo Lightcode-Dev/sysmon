@@ -211,3 +211,51 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
 ## License
 
 sysmon is free software, released under the GNU General Public License, version 3 or (at your option) any later version. See the `LICENSE` file.
+
+## Development and testing
+
+Sysmon includes automated regression tests that exercise production code
+without requiring root privileges or physical GPU hardware.
+
+### Running tests
+
+| Command | Description |
+|---------|-------------|
+| `make test` | Run regression tests using the native architecture |
+| `make test64` | Run 64-bit regression tests |
+| `make test32` | Run 32-bit regression tests |
+| `make check64` | Clean 64-bit application build and regression tests |
+| `make check32` | Clean 32-bit application build and regression tests |
+| `make check` | Run both architecture checks sequentially |
+
+The architecture-specific checks require a GCC multilib toolchain.
+Full application checks also require the `file` utility.
+
+The `check` targets remove generated binaries and object files after
+successful completion. Run `make` afterward to restore the native executable.
+
+### Regression coverage
+
+The test suite contains 61 test groups across seven components:
+
+- Monotonic timing and long-uptime arithmetic
+- CPU and network counters
+- Disk statistics and counter resets
+- Process statistics and PID reuse
+- System history and unavailable measurements
+- Per-GPU history and stable device identities
+- Simulated NVIDIA, AMD and Intel GPU collectors
+
+Tests are compiled in strict C90 compiler mode with warnings treated
+as errors.
+
+### Continuous integration
+
+GitHub Actions automatically builds and tests sysmon on pushes and pull
+requests using independent 32-bit and 64-bit jobs on Ubuntu 24.04.
+
+Simulated GPU tests do not replace physical hardware testing, particularly
+for legacy Radeon register access and GPU runtime power management.
+
+The testing infrastructure introduces no additional runtime dependencies
+for sysmon.
