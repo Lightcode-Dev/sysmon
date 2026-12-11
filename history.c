@@ -32,7 +32,7 @@ void history_push(struct History *h, const struct SystemStatus *st) {
     int i;
 
     cpu = st->cpu_usage_pct;
-    mem = 0.0f;
+    mem = HIST_MISSING;
     if (st->ram_total_gb > 0.0f) mem = (1.0f - st->ram_avail_gb / st->ram_total_gb) * 100.0f;
 
     /* The same interfaces the Network panel lists, added together. Traffic that crosses two of
@@ -53,8 +53,8 @@ void history_push(struct History *h, const struct SystemStatus *st) {
         dwrite += st->diskio[i].write_rate;
     }
 
-    gpu = 0.0f;
-    vram = 0.0f;
+    gpu = HIST_MISSING;
+    vram = HIST_MISSING;
     if (st->gpu.available && st->gpu.count > 0) {
         h->gpu_seen = 1;
         if (st->gpu.dev[0].util_pct >= 0) gpu = (float)st->gpu.dev[0].util_pct;
@@ -72,9 +72,12 @@ void history_push(struct History *h, const struct SystemStatus *st) {
     h->v[HS_GPU][h->head] = gpu;
     h->v[HS_VRAM][h->head] = vram;
     h->ncores = (st->num_cores < MAX_CORES) ? st->num_cores : MAX_CORES;
-    for (i = 0; i < h->ncores; i++) {
+    for (i = 0; i < MAX_CORES; i++) {
+        if (i >= h->ncores || st->core_usage_pct[i] < 0.0f) {
+            h->core[i][h->head] = 255;
+            continue;
+        }
         pct = st->core_usage_pct[i];
-        if (pct < 0.0f) pct = 0.0f;
         if (pct > 100.0f) pct = 100.0f;
         h->core[i][h->head] = (unsigned char)(pct + 0.5f);
     }
@@ -85,7 +88,8 @@ void history_push(struct History *h, const struct SystemStatus *st) {
 float history_get(const struct History *h, int series, int age) {
     int idx;
 
-    if (age < 0 || age >= h->count) return 0.0f;
+    if (series < 0 || series >= HS_COUNT ||
+        age < 0 || age >= h->count) return HIST_MISSING;
     idx = (h->head - 1 - age + 2 * HIST_LEN) % HIST_LEN;     /* the + keeps the result positive */
     return h->v[series][idx];
 }
@@ -93,7 +97,9 @@ float history_get(const struct History *h, int series, int age) {
 float history_core_get(const struct History *h, int core, int age) {
     int idx;
 
-    if (core < 0 || core >= h->ncores || age < 0 || age >= h->count) return 0.0f;
+    if (core < 0 || core >= h->ncores ||
+        age < 0 || age >= h->count) return HIST_MISSING;
     idx = (h->head - 1 - age + 2 * HIST_LEN) % HIST_LEN;
+    if (h->core[core][idx] == 255) return HIST_MISSING;
     return (float)h->core[core][idx];
 }

@@ -609,8 +609,16 @@ static void hist_graph(const struct History *h, int s, int row, int col, int gw,
             age = gw - 1 - x;                        /* the right-most column is the newest */
             cell = 0;
             if (age < h->count) {
-                v = ((s >= HS_COUNT) ? history_core_get(h, s - HS_COUNT, age) : history_get(h, s, age)) / scale;
-                if (v < 0.0f) v = 0.0f;
+                v = (s >= HS_COUNT)
+                    ? history_core_get(h, s - HS_COUNT, age)
+                    : history_get(h, s, age);
+                if (v < 0.0f) {
+                    pr(C_RESET);
+                    pr(rr == gh - 1 ? "." : " ");
+                    last = -2;
+                    continue;
+                }
+                v /= scale;
                 if (v > 1.0f) v = 1.0f;
                 lvl = (int)(v * (float)(gh * 8) + 0.5f);
                 if (v > 0.0f && lvl == 0) lvl = 1;   /* anything above zero shows at least a sliver */
@@ -646,7 +654,7 @@ static void hist_graph(const struct History *h, int s, int row, int col, int gw,
 /* The History view: one graph per value, as tall as the terminal allows (up to 4 rows each). */
 static void panel_history(const struct History *h, int row, int col, int w, int avail) {
     static const char *const names[HS_COUNT] = {"CPU", "Memory", "Download", "Upload", "Disk read", "Disk write", "GPU", "VRAM"};
-    int inner, nser, gh, gw, shown, sec, i, k, ry, is_net;
+    int inner, nser, gh, gw, shown, sec, i, k, ry, is_net, valid;
     float cur, mx, sum, v, scale;
     char cur_s[24], max_s[24], avg_s[24], right[24];
 
@@ -668,10 +676,13 @@ static void panel_history(const struct History *h, int row, int col, int w, int 
     for (i = 0; i < nser; i++) {                     /* series number i is the i-th HS_* value */
         mx = 0.0f;
         sum = 0.0f;
+        valid = 0;
         for (k = 0; k < shown; k++) {
             v = history_get(h, i, k);
+            if (v < 0.0f) continue;
             if (v > mx) mx = v;
             sum += v;
+            valid++;
         }
         cur = history_get(h, i, 0);
         is_net = (i == HS_NET_DOWN || i == HS_NET_UP || i == HS_DISK_R || i == HS_DISK_W);   /* speeds, not percent */
@@ -679,12 +690,17 @@ static void panel_history(const struct History *h, int row, int col, int w, int 
             scale = (mx < 1024.0f) ? 1024.0f : mx;   /* the scale follows the busiest moment shown */
             format_rate(cur_s, cur);
             format_rate(max_s, mx);
-            format_rate(avg_s, shown > 0 ? sum / (float)shown : 0.0f);
+            format_rate(avg_s, valid > 0 ? sum / (float)valid : 0.0f);
         } else {
             scale = 100.0f;
             sprintf(cur_s, "%.1f%%", cur);
             sprintf(max_s, "%.1f%%", mx);
-            sprintf(avg_s, "%.1f%%", shown > 0 ? sum / (float)shown : 0.0f);
+            sprintf(avg_s, "%.1f%%", valid > 0 ? sum / (float)valid : 0.0f);
+        }
+        if (cur < 0.0f) strcpy(cur_s, "n/a");
+        if (valid == 0) {
+            strcpy(max_s, "n/a");
+            strcpy(avg_s, "n/a");
         }
         ry = row + 1 + i * gh;
         put(ry, col + 2, C_LABEL "%-11s" C_VALUE "%s" C_RESET, names[i], cur_s);
@@ -725,7 +741,10 @@ static void panel_history_cores(const struct History *h, const struct SystemStat
         ry = row + 1 + i * gh;
         cur = history_core_get(h, i, 0);
         cpu_no = (i < st->num_cores) ? st->core_cpu[i] : i;     /* the kernel's number for this CPU */
-        put(ry, col + 2, C_LABEL "C%-3d" C_VALUE "%5.1f%%" C_RESET, cpu_no, cur);
+        if (cur < 0.0f)
+            put(ry, col + 2, C_LABEL "C%-3d" C_VALUE "   n/a" C_RESET, cpu_no);
+        else
+            put(ry, col + 2, C_LABEL "C%-3d" C_VALUE "%5.1f%%" C_RESET, cpu_no, cur);
         hist_graph(h, HS_COUNT + i, ry, col + 2 + HIST_CORE_LABEL_W + 1, gw, gh, 100.0f, NULL);
     }
 }

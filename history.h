@@ -20,6 +20,8 @@
 
 #include "sysmon.h"
 
+#define HIST_MISSING (-1.0f)
+
 #define HIST_LEN 600           /* samples kept: 10 minutes at one sample per second */
 
 /* The values we keep a history of */
