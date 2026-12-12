@@ -9,6 +9,13 @@ interactive process table: sorting, filtering, a collapsible tree view, per-proc
 disk I/O, a details popup, signalling, mouse support and color themes. Bars fade from
 green to red with load, and the layout adapts to the terminal size.
 
+GPU monitoring supports NVIDIA, AMD and Intel hardware, including older
+Radeon cards. Historical graphs track system activity and individual GPUs.
+Drive temperature monitoring supports NVMe and compatible SATA/ATA drives.
+
+Sysmon supports both 32-bit and 64-bit Linux userspace, with 64-bit
+cumulative counters and monotonic timing suitable for long-running systems.
+
 ## Install
 
 Arch Linux, from the AUR (the package is called sysmon-tui, the command is sysmon):
@@ -37,7 +44,9 @@ environment are used (see the included `PKGBUILD`):
     make CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS"
     make DESTDIR="$pkgdir" PREFIX=/usr install
 
-The code is strict ANSI C (`-ansi -Wall -Wextra -pedantic`) and builds without warnings.
+The code builds in GCC's C90 mode (`-ansi -Wall -Wextra -pedantic`)
+without warnings, using explicit compiler extensions where required,
+including for 64-bit integer types.
 
 ## Terminal requirements
 
@@ -65,6 +74,7 @@ to a two-column layout that leaves more room).
 | `T`                    | cycle the color theme                               |
 | `h`                    | show or hide the History graphs (`h` or Esc goes back) |
 | `c`                    | in the History view: switch between the system graphs and one graph per CPU core |
+| `g`                    | in the History view: select the next GPU and return to the system graphs |
 | `q`                    | quit (closes the popup first if it is open)         |
 
 History (`h`): the last 10 minutes of CPU usage, memory in use, download and upload speed, disk
@@ -75,10 +85,23 @@ again; `z`, `T` and `q` still work there. Press `c` for a second page with one g
 Percent graphs fade from green (low) to red (high) by height; the network and disk graphs rescale
 to the busiest moment in view, and each graph also shows its current, maximum and average value.
 Network speed is the sum of the interfaces the Network panel lists, so traffic that crosses two of
-them (a card and a bridge on top of it) counts twice: hide the extra one with `hide_ifaces`. Disk
+them (a card and a bridge on top of it) counts twice: hide the extra one with `hide_interfaces`. Disk
 speed is the sum of the physical disks; LVM (`dm-*`), software RAID (`md*`) and network block
 devices are left out because they repeat the traffic of the disks underneath. Samples are only
 recorded while sysmon runs and is not paused, so the graphs start empty.
+
+On systems with multiple GPUs, press `g` in History to cycle between them.
+Each GPU has independent utilization and video memory history, associated
+with its device identity (normally its PCI address). The heading identifies
+the selected GPU.
+
+Unavailable RAM, GPU and per-core history measurements are represented
+as `n/a` rather than artificial zeroes when the collector reports them
+as unavailable. Network and disk collectors may still report zero when
+measurements cannot be obtained. Missing historical samples appear as gaps marked by dots and are
+excluded from maximum and average calculations. A genuine zero remains a
+valid measurement. Suspended GPUs do not contribute utilization or video
+memory samples while asleep.
 
 Mouse: click a row to select it, click the selected row again for details, click a
 column header to sort by it, scroll the wheel to move. A click anywhere closes the
@@ -105,7 +128,7 @@ Copy `sysmon.conf.example` (installed in `/usr/share/doc/sysmon/`) to
     sort_order = desc     # desc or asc
     hide_interfaces = veth*, docker0   # network interfaces to hide (a trailing * matches any ending)
     hide_down = off                    # on: also hide interfaces whose link is down
-    gpu = on                           # on or off: the GPU panel (NVIDIA or AMD)
+    gpu = on                           # on or off: the GPU panel (NVIDIA, AMD or Intel)
 
 Problems in the file (an unknown option, a bad value) are reported in the footer on
 start-up, and the rest of the file is still used. The `mono` theme uses no colors at all:
@@ -132,7 +155,11 @@ the selected row is shown in reverse video.
 - **CPU clock**: `scaling_cur_freq` in each CPU's `cpufreq` directory, shown next to each core when the panel
   is wide enough.
 - **NVMe temperature**: every NVMe controller has a hwmon sensor whose `device` link names the controller, so
-  the temperature of `nvme0` is shown on the `nvme0n1` row of the Disks panel. SATA drives are not covered yet.
+  the temperature of `nvme0` is shown on the `nvme0n1` row of the Disks panel.
+- **SATA/ATA temperature**: compatible drives expose temperatures through the Linux
+  `drivetemp` hwmon driver. Sysmon reads the corresponding `temp1_input` sensor
+  under the block device's hwmon directory. If the sensor is unavailable, no
+  temperature is displayed.
 - **Link dot** in front of each network interface, from `/sys/class/net/<name>/operstate`: green = up,
   red = down, hollow = unknown (loopback and some virtual devices report that).
 
@@ -150,6 +177,8 @@ the selected row is shown in reverse video.
 | `config.c/.h` | reads the config file                                           |
 | `ui.c/.h`     | drawing (panels, themes, popup), key and mouse handling         |
 | `main.c`      | terminal setup, main loop, decoding of keys and mouse reports   |
+| `types.h`     | shared 64-bit cumulative counter type                          |
+| `tests/`      | automated regression tests                                    |
 
 Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4096 processes and
 64 folded branches are tracked; the constants are at the top of `sysmon.h` and `proc.h`.
@@ -158,9 +187,15 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
 
 - Linux only.
 - Per-core temperatures need the `coretemp` driver; without it the column is hidden.
-- Drive temperatures are shown for NVMe drives only.
+- SATA/ATA temperatures require a compatible drive and the kernel's `drivetemp`
+  driver (`sudo modprobe drivetemp` where available). Not all drives expose a
+  usable temperature sensor. Temperature polling may affect drive standby
+  behaviour.
 - GPU panel: NVIDIA cards need the NVIDIA driver (`libnvidia-ml.so.1`, in `nvidia-utils` on Arch),
-  loaded at start-up. AMD and Intel cards need nothing: sysmon reads the kernel's sysfs files.
+  loaded dynamically when needed. The NVML library must match sysmon's
+  userspace architecture. If NVML is unavailable, detected NVIDIA devices can
+  still be listed through sysfs, but detailed measurements may be unavailable.
+  AMD and Intel cards require no additional userspace libraries.
   None of this is needed to build sysmon, and machines without such a card are unaffected.
   What an AMD card shows depends on its age:
 
@@ -200,12 +235,20 @@ Limits: 64 CPUs, 8 network interfaces, 8 mounted filesystems, 8 disks, 4 GPUs, 4
   For `radeon` cards the amount of video memory and how much is in use come from two kernel
   ioctls on the card's render node (`/dev/dri/renderD*`), so being in the `video` or `render` group
   is enough. If sysmon cannot open it, it shows the size of the card's PCI memory window instead,
-  marked "size only"; that can differ from the real amount, especially on an IGP. A card that is
-  powered down to save energy (a laptop's second GPU) is shown as such and not woken up.
-  NVIDIA cards get the same care: sysmon checks the power state in sysfs before it calls NVML,
-  and when every NVIDIA card is asleep it does not call NVML at all. Once something else has
-  woken a card, reading it every second may keep it from going back to sleep: set `gpu = off`
-  if that matters.
+  marked "size only"; that can differ from the real amount, especially on an IGP.
+
+  Sysmon checks GPU runtime power states before collecting detailed metrics.
+  Devices reported as suspended are shown as asleep, with unavailable metrics.
+  AMD hardware initialization and Intel performance counter initialization
+  are deferred until the device is awake.
+
+  If any detected NVIDIA GPU is suspended, sysmon skips NVML polling for all
+  NVIDIA GPUs to avoid waking a sleeping device. Consequently, an awake NVIDIA
+  GPU may also have unavailable measurements in a mixed-power-state system.
+
+  Polling an already awake GPU may prevent it from returning to sleep.
+  Set `gpu = off` if that matters. Physical no-wake behaviour depends on the
+  hardware and driver and has not yet been independently verified.
 - If `/proc` is mounted with `hidepid`, only your own processes are visible.
 
 ## License
@@ -259,3 +302,34 @@ for legacy Radeon register access and GPU runtime power management.
 
 The testing infrastructure introduces no additional runtime dependencies
 for sysmon.
+
+
+### Physical hardware testing (v1.7.0)
+
+| Hardware | Validation |
+|----------|------------|
+| Intel Celeron D 356 / ATI Radeon Xpress 200 | 32-bit and 64-bit executables, legacy GPU monitoring |
+| NVIDIA GeForce GTX 1660 Ti | Native 64-bit monitoring and GPU history |
+| Intel UHD / NVIDIA GTX 1650 Ti Mobile | Hybrid GPU monitoring and independent GPU history |
+| Intel integrated graphics / SATA storage | GPU monitoring and SATA HDD/SSD temperatures |
+
+A 32-bit executable was also tested on a physical system with more than
+34 days of uptime, beyond the signed 32-bit millisecond boundary.
+
+The full 32-bit and 64-bit regression suites pass locally and in GitHub
+Actions. The physical 32-bit executable tests were performed on 64-bit
+Linux kernels; a native 32-bit kernel remains untested.
+
+Physical GPU suspension and resume testing remains outstanding. The hybrid
+NVIDIA test system reported Runtime D3 as unsupported. Simulated collector
+and history tests cover suspended devices, missing samples and resume
+behaviour, but do not establish physical no-wake behaviour.
+
+Stable PCI identities are used where available. Fallback identities may
+not remain stable across device enumeration changes. History retains up to
+four distinct GPU identities per session; restarting sysmon clears them.
+
+NVML initialization is attempted once per session. If initialization
+fails temporarily, restart sysmon to retry.
+
+See [CHANGELOG.md](CHANGELOG.md) for release changes.

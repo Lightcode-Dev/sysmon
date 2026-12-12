@@ -27,9 +27,10 @@ hide_interfaces = veth*
 # Show a panel for GPUs: NVIDIA (needs the NVIDIA driver), AMD and Intel (nothing extra needed).
 # It shows load, video memory, temperature, power, fan and clocks, as far as the card has them.
 # It appears only when a GPU is found; otherwise this setting does nothing.
-# On a laptop with hybrid graphics, a GPU that is powered down to save energy is shown as such
-# and is not woken up. Once something else has woken it, reading it every second may stop it
-# from going back to sleep, which costs battery: turn this off there if that matters to you.
+# Suspended GPUs are shown as asleep and detailed polling is skipped.
+# If any detected NVIDIA GPU is suspended, NVML polling is skipped for all NVIDIA GPUs.
+# Polling an already awake GPU may prevent it from returning to sleep.
+# Turn this off if GPU power consumption matters to you.
 gpu = on
 
 # on: also hide interfaces whose link is down (an unplugged cable, Wi-Fi turned off).
